@@ -8,5 +8,6 @@
 - [x] Build and inspect actual Android debug fixture APK using temporary tooling; verify native unit test and device-test compilation.
 - [x] Check authorized accessible Test settings; add clearly separated offline-fixture and real-Test workflow modes.
 - [ ] Build iOS simulator artifact — needs external macOS/Xcode 26 runner or local Mac; manual workflow is ready but not dispatched.
-- [ ] Package real Test app assets — needs independently verified Test configuration; existing web settings do not prove isolation.
-- [ ] Native auth/device acceptance — blocked by artifacts and Test accounts; email-return journeys also require qualified native return handling.
+- [x] Build and exercise functional offline reader Android beta with original bundled chapters and saved-place reopening; sync identical reader assets into iOS.
+- [ ] Connected Test beta — blocked by independently verified staging configuration; offline reader requires no account.
+- [ ] Native device acceptance — no emulator/device or hardware acceleration available in this sandbox; connected auth acceptance additionally requires verified Test accounts and native email-return qualification.

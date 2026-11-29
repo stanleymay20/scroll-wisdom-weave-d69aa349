@@ -1,19 +1,20 @@
-name: Native betas (manual, Test or offline fixture)
+name: Native betas (manual, Test or offline reader)
 
 on:
   workflow_dispatch:
     inputs:
       confirm_test_only:
-        description: Confirm no Live access (isolated Test app or non-distributable offline fixture)
+        description: Confirm no Live access (isolated Test app or network-disabled offline package)
         required: true
         type: boolean
         default: false
       build_kind:
-        description: Offline fixtures compile only; they are not distributable ScrollLibrary betas
+        description: Reader beta is functional offline; compile fixture is not distributable
         required: true
         type: choice
         default: offline-compile-fixture
         options:
+          - offline-reader-beta
           - offline-compile-fixture
           - test-app
 
@@ -50,7 +51,7 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
-      - run: bun run test -- src/lib/__tests__/nativeBetaConfig.test.ts src/lib/__tests__/nativeBuildConfig.test.ts
+      - run: bun run test -- src/lib/__tests__/nativeBetaConfig.test.ts src/lib/__tests__/nativeBuildConfig.test.ts src/lib/__tests__/offlineReaderPlace.test.ts
       - if: inputs.build_kind == 'test-app'
         run: bun run native:preflight
       - uses: actions/setup-java@v4
@@ -64,11 +65,15 @@ jobs:
         run: bun run native:build
       - if: inputs.build_kind == 'offline-compile-fixture'
         run: bun run native:fixture
+      - if: inputs.build_kind == 'offline-reader-beta'
+        run: bun run native:reader:build
       - run: bun scripts/native-targets.ts android
       - if: inputs.build_kind == 'test-app'
         run: bun scripts/verify-native-assets.mjs && bunx --no-install cap sync android
       - if: inputs.build_kind == 'offline-compile-fixture'
         run: bun scripts/verify-native-assets.mjs --offline-compile-fixture && bunx --no-install cap sync android
+      - if: inputs.build_kind == 'offline-reader-beta'
+        run: bun scripts/verify-native-assets.mjs --offline-reader && bunx --no-install cap sync android
       - name: Build debug APK with template-pinned Gradle (no release signing)
         working-directory: android
         run: ./gradlew --no-daemon clean testDebugUnitTest compileDebugAndroidTestJavaWithJavac assembleDebug
@@ -107,7 +112,7 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
-      - run: bun run test -- src/lib/__tests__/nativeBetaConfig.test.ts src/lib/__tests__/nativeBuildConfig.test.ts
+      - run: bun run test -- src/lib/__tests__/nativeBetaConfig.test.ts src/lib/__tests__/nativeBuildConfig.test.ts src/lib/__tests__/offlineReaderPlace.test.ts
       - if: inputs.build_kind == 'test-app'
         run: bun run native:preflight
       - name: Verify Xcode 26 prerequisite
@@ -116,11 +121,15 @@ jobs:
         run: bun run native:build
       - if: inputs.build_kind == 'offline-compile-fixture'
         run: bun run native:fixture
+      - if: inputs.build_kind == 'offline-reader-beta'
+        run: bun run native:reader:build
       - run: bun scripts/native-targets.ts ios
       - if: inputs.build_kind == 'test-app'
         run: bun scripts/verify-native-assets.mjs && bunx --no-install cap sync ios && bun scripts/pin-native-ios.mjs
       - if: inputs.build_kind == 'offline-compile-fixture'
         run: bun scripts/verify-native-assets.mjs --offline-compile-fixture && bunx --no-install cap sync ios && bun scripts/pin-native-ios.mjs
+      - if: inputs.build_kind == 'offline-reader-beta'
+        run: bun scripts/verify-native-assets.mjs --offline-reader && bunx --no-install cap sync ios && bun scripts/pin-native-ios.mjs
       - name: Build unsigned simulator app (never a device IPA)
         run: |
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \

@@ -5,6 +5,8 @@
  */
 
 import { supabase } from "@/integrations/supabase/client";
+import { scrollToAnchor } from "./readerAnchors";
+export { findCurrentParagraphAnchor, scrollToAnchor } from "./readerAnchors";
 
 export interface ResumeState {
   bookId: string;
@@ -107,80 +109,6 @@ export function clearResumeState(bookId: string, chapterNumber: number): void {
   const all = loadAllLocal();
   delete all[getKey(bookId, chapterNumber)];
   saveAllLocal(all);
-}
-
-// ─── Paragraph anchor utilities ───
-
-/** Find the nearest visible paragraph and return its anchor ID */
-export function findCurrentParagraphAnchor(contentRef: HTMLElement | null): string | null {
-  if (!contentRef) return null;
-
-  // Query both semantic HTML tags AND MarkdownRenderer's CSS-class-based elements
-  const paragraphs = contentRef.querySelectorAll(
-    '[data-paragraph-id], [data-sentence-index], h2, h3, p, .md-p, .md-h2, .md-h3'
-  );
-  const viewportMid = window.innerHeight / 2;
-
-  let bestEl: Element | null = null;
-  let bestDist = Infinity;
-
-  paragraphs.forEach(el => {
-    const rect = el.getBoundingClientRect();
-    const dist = Math.abs(rect.top - viewportMid);
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestEl = el;
-    }
-  });
-
-  if (!bestEl) return null;
-
-  // Prefer data-paragraph-id, then data-sentence-index, fallback to textContent
-  const pid = (bestEl as HTMLElement).getAttribute('data-paragraph-id');
-  if (pid) return pid;
-  
-  const sentIdx = (bestEl as HTMLElement).getAttribute('data-sentence-index');
-  if (sentIdx) return `sentence:${sentIdx}`;
-
-  const text = (bestEl as HTMLElement).textContent?.trim().slice(0, 80) || null;
-  return text ? `text:${text}` : null;
-}
-
-/** Scroll to a paragraph anchor. Returns true if found. */
-export function scrollToAnchor(contentRef: HTMLElement | null, anchor: string): boolean {
-  if (!contentRef || !anchor) return false;
-
-  // Try data-paragraph-id first
-  if (!anchor.startsWith('text:') && !anchor.startsWith('sentence:')) {
-    const el = contentRef.querySelector(`[data-paragraph-id="${anchor}"]`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'instant', block: 'center' });
-      return true;
-    }
-  }
-
-  // Try data-sentence-index
-  if (anchor.startsWith('sentence:')) {
-    const idx = anchor.slice(9);
-    const el = contentRef.querySelector(`[data-sentence-index="${idx}"]`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'instant', block: 'center' });
-      return true;
-    }
-  }
-
-  // Fallback: match by text prefix — search both semantic and class-based elements
-  const searchText = anchor.startsWith('text:') ? anchor.slice(5) : anchor;
-  const elements = contentRef.querySelectorAll('h2, h3, p, .md-p, .md-h2, .md-h3, [data-sentence-index]');
-  for (const el of elements) {
-    const text = (el as HTMLElement).textContent?.trim() || '';
-    if (text.length > 5 && text.startsWith(searchText.slice(0, 60))) {
-      el.scrollIntoView({ behavior: 'instant', block: 'center' });
-      return true;
-    }
-  }
-
-  return false;
 }
 
 /** Restore reading position: anchor-first, scroll fallback */

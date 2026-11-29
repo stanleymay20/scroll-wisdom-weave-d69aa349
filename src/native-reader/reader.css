@@ -1,0 +1,13 @@
+html, body { overflow-x: clip; scroll-behavior: auto; }
+body { padding: 0; }
+.beta-shell { min-height: 100dvh; padding-top: env(safe-area-inset-top); padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+.beta-toolbar { top: env(safe-area-inset-top); }
+.beta-footer { padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
+.beta-chapter { line-height: 1.85; overflow-wrap: anywhere; }
+.beta-chapter[data-font="18"] { font-size: 18px; }
+.beta-chapter[data-font="20"] { font-size: 20px; }
+.beta-chapter[data-font="22"] { font-size: 22px; }
+.beta-chapter .md-p { font-size: inherit; line-height: inherit; }
+.beta-chapter .md-table-wrapper { overflow-x: auto; max-width: 100%; }
+.beta-chapter .md-h2 { font-family: Georgia, serif; }
+.beta-shell * { letter-spacing: 0; }

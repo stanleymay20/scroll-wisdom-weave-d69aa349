@@ -44,7 +44,14 @@ export function nativeAssetDigest(assets) {
   return hash.digest('hex');
 }
 
-export function assertNativeAssetIdentity(identity, { compileFixture, appId, beta }) {
+export function assertNativeAssetIdentity(identity, { compileFixture, offlineReader, appId, beta }) {
+  if (compileFixture && offlineReader) throw new Error('Native package kinds are mutually exclusive.');
+  if (offlineReader) {
+    if (identity.environment !== 'offline-reader-beta' || identity.distributable !== true || identity.network !== false || identity.appId !== appId || identity.projectId) {
+      throw new Error('Offline reader sync requires a functional, network-disabled reader beta for this identity.');
+    }
+    return;
+  }
   if (compileFixture) {
     if (identity.environment !== 'offline-compile-fixture' || identity.distributable !== false || identity.appId !== appId) {
       throw new Error('Explicit fixture sync requires a labelled, non-distributable offline compile fixture for this beta identity.');

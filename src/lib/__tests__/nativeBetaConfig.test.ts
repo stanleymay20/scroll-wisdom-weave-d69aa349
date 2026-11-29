@@ -47,4 +47,15 @@ describe('native beta boundaries', () => {
     expect(() => assertNativeAssetIdentity({ ...fixture, appId: 'org.example.other' }, { compileFixture: true, appId: config.appId })).toThrow();
     expect(() => assertNativeAssetIdentity({ environment: 'test', projectId }, { compileFixture: true, appId: config.appId })).toThrow();
   });
+  it('keeps functional offline readers separate from compile fixtures and connected Test builds', () => {
+    const reader = { environment: 'offline-reader-beta', distributable: true, network: false, appId: 'org.scrolllibrary.beta' };
+    const options = { compileFixture: false, offlineReader: true, appId: config.appId };
+    expect(() => assertNativeAssetIdentity(reader, options)).not.toThrow();
+    expect(() => assertNativeAssetIdentity(reader, { ...options, offlineReader: false, beta: { projectId } })).toThrow();
+    expect(() => assertNativeAssetIdentity(reader, { ...options, compileFixture: true })).toThrow();
+    expect(() => assertNativeAssetIdentity({ ...reader, network: true }, options)).toThrow();
+    expect(() => assertNativeAssetIdentity({ ...reader, projectId }, options)).toThrow();
+    expect(() => assertNativeAssetIdentity({ ...reader, distributable: false }, options)).toThrow();
+    expect(() => assertNativeAssetIdentity({ ...reader, environment: 'offline-compile-fixture' }, options)).toThrow();
+  });
 });
