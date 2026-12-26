@@ -54,3 +54,17 @@ export function guardModel(model: string, env: { get(k: string): string | undefi
 export function looksLikeRetiredModelError(status: number, body: string): boolean {
   return (status === 404 || status === 400 || status === 410) && /model|deprecat|not\s*found|does not exist|decommission/i.test(body);
 }
+
+/**
+ * Transcription model for voice-stt (follow-up to the lifecycle guard; whisper-1 shuts down 2027-02-26).
+ * - whisper-1 while it is not retired, unless SPEECH_STT_PREFER=gpt-transcribe;
+ * - gpt-transcribe only when SPEECH_STT_GPT_TRANSCRIBE=enabled (an explicit switch, to be set only after a staging
+ *   test); otherwise null, so no OpenAI call is made and the existing error path is used (fail closed).
+ * OpenAI documents gpt-transcribe on /v1/audio/transcriptions with JSON output; the {text} field is read as before.
+ */
+export function transcriptionModel(env: { get(k: string): string | undefined } = Deno.env): "whisper-1" | "gpt-transcribe" | null {
+  const preferNew = env.get("SPEECH_STT_PREFER") === "gpt-transcribe";
+  const newEnabled = env.get("SPEECH_STT_GPT_TRANSCRIBE") === "enabled";
+  if (!preferNew && guardModel("whisper-1", env)) return "whisper-1";
+  return newEnabled ? "gpt-transcribe" : null;
+}

@@ -1,5 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { guardModel } from "../_shared/speech-lifecycle.ts";
+import { transcriptionModel } from "../_shared/speech-lifecycle.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   estimateWebmSeconds,
@@ -177,15 +177,17 @@ serve(async (req) => {
       }
     }
 
-    // whisper-1 shuts down on 2027-02-26: after that only ElevenLabs is tried (replacement model not yet evaluated).
-    if (!transcriptText && OPENAI_API_KEY && guardModel("whisper-1")) {
+    // whisper-1 shuts down on 2027-02-26. transcriptionModel() picks whisper-1 before that date, gpt-transcribe after it
+    // only when SPEECH_STT_GPT_TRANSCRIBE=enabled (set after a staging test), otherwise no OpenAI call (fail closed).
+    const sttModel = transcriptionModel();
+    if (!transcriptText && OPENAI_API_KEY && sttModel) {
       const formData = new FormData();
       const blob = new Blob([binaryAudio.buffer as ArrayBuffer], { type: "audio/webm" });
       formData.append("file", blob, "audio.webm");
-      formData.append("model", "whisper-1");
-      if (language !== "auto") formData.append("language", language);
-
-      const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+      formData.append("model", sttModel);
+      // the single "language" field is documented for whisper-1; gpt-transcribe takes language hints differently
+      if (language !== "auto" && sttModel === "whisper-1") formData.append("language", language);
+const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
         method: "POST",
         headers: { Authorization: `Bearer ${OPENAI_API_KEY}` },
         body: formData,

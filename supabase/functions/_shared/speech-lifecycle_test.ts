@@ -1,5 +1,5 @@
 import { assert, assertEquals, assertFalse } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { baseModel, guardModel, isRetired, isRetiredWithMargin, looksLikeRetiredModelError, RETIREMENTS, today } from "./speech-lifecycle.ts";
+import { baseModel, guardModel, isRetired, isRetiredWithMargin, looksLikeRetiredModelError, RETIREMENTS, today, transcriptionModel } from "./speech-lifecycle.ts";
 
 const env = (m: Record<string, string>) => ({ get: (k: string) => m[k] });
 
@@ -38,4 +38,13 @@ Deno.test("provider error that names the model is treated as retirement; ordinar
   assert(looksLikeRetiredModelError(400, '{"error":{"code":"model_not_found"}}'));
   assertFalse(looksLikeRetiredModelError(400, '{"error":{"message":"input too long"}}'));
   assertFalse(looksLikeRetiredModelError(500, "model overloaded"));
+});
+
+Deno.test("transcription model: whisper-1 before 26 Feb 2027, gpt-transcribe after it only when explicitly enabled", () => {
+  assertEquals(transcriptionModel(env({ SPEECH_LIFECYCLE_TODAY: "2027-02-25" })), "whisper-1");
+  assertEquals(transcriptionModel(env({ SPEECH_LIFECYCLE_TODAY: "2027-02-26" })), null);
+  assertEquals(transcriptionModel(env({ SPEECH_LIFECYCLE_TODAY: "2027-02-26", SPEECH_STT_GPT_TRANSCRIBE: "enabled" })), "gpt-transcribe");
+  assertEquals(transcriptionModel(env({ SPEECH_LIFECYCLE_TODAY: "2027-01-10", SPEECH_STT_PREFER: "gpt-transcribe" })), null);
+  assertEquals(transcriptionModel(env({ SPEECH_LIFECYCLE_TODAY: "2027-01-10", SPEECH_STT_PREFER: "gpt-transcribe", SPEECH_STT_GPT_TRANSCRIBE: "enabled" })), "gpt-transcribe");
+  assertEquals(transcriptionModel(env({ SPEECH_LIFECYCLE_TODAY: "2027-02-20", SPEECH_LIFECYCLE_MARGIN_DAYS: "7" })), null);
 });
