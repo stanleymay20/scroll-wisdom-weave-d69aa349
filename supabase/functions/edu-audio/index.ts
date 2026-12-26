@@ -48,7 +48,15 @@ serve(async (req) => {
   const { data: u } = await sb.auth.getUser(auth.slice(7));
   if (!u?.user) return json({ error: "auth_required" }, 401);
   const { data: isAdmin } = await sb.rpc("has_role", { _user_id: u.user.id, _role: "admin" });
-  if (!isAdmin) return json({ error: "forbidden" }, 403);
+  // v0.10: the human decisions are also open to holders of a scoped Studio grant (publisher, audio producer,
+  // linguistic or audio reviewer, publication approver). They run as the caller, and the database functions check
+  // the grant for that book (edu_audio_can). Everything else (generation, uploads, imports, publishing, verification
+  // records) stays platform-admin only, so an external reviewer never needs the platform admin role.
+  const HUMAN = new Set(["submit_review", "reject", "adjudicate", "pronunciation", "approve", "withdraw"]);
+  const peek = new URL(req.url).searchParams.get("action");
+  let early: string | null = peek;
+  if (!early) { try { early = (await req.clone().json())?.action ?? null; } catch { early = null; } }
+  if (!isAdmin && !(early && HUMAN.has(early))) return json({ error: "forbidden" }, 403);
 
   // v0.7: record independent verification evidence for a stored version (A1.5/A1.7). The discrepancies are computed
   // here from the approved script, never taken from the request; the script must match the stored checksum.
