@@ -3,6 +3,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { encode as base64Encode } from "https://deno.land/std@0.190.0/encoding/base64.ts";
 import { gateDenied, gateResponse, recordGateEvent } from "../_shared/usage-gate.ts";
 import { BILLING_PLAN_LIMITS, billingPlanFor } from "../_shared/billing-plans.ts";
+import { usable } from "../_shared/speech/registry.ts";
+import { synthesizeNarration } from "../_shared/speech/narration.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -215,6 +217,42 @@ serve(async (req) => {
     };
 
     console.log(`[TTS] Generating speech: ${cleanedText.length} chars, voice: ${selectedVoice}, reserved: ${estimatedMinutes} min`);
+
+    // ---- v0.6 migration: provider-independent narration (off unless SPEECH_ROUTER=enabled) ----
+    const today = new Date().toISOString().slice(0, 10);
+    const degrade = async (reason: string) => {
+      await refundReservation?.();
+      return new Response(
+        JSON.stringify({ success: false, fallback: true, reason, error: "Premium voice is temporarily unavailable. Using your device voice." }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    };
+    if (Deno.env.get("SPEECH_ROUTER") === "enabled") {
+      const r = await synthesizeNarration(
+        { text: cleanedText, voice: selectedVoice, today },
+        {
+          OPENAI_API_KEY, ELEVENLABS_API_KEY: Deno.env.get("ELEVENLABS_API_KEY") ?? undefined,
+          ELEVENLABS_NARRATION_VOICE: Deno.env.get("ELEVENLABS_NARRATION_VOICE") ?? undefined,
+          SPEECH_ENABLE_ELEVENLABS: Deno.env.get("SPEECH_ENABLE_ELEVENLABS") ?? undefined,
+          SPEECH_ENABLE_REALTIME: Deno.env.get("SPEECH_ENABLE_REALTIME") ?? undefined,
+          SPEECH_ENABLE_LEGACY_OPENAI: Deno.env.get("SPEECH_ENABLE_LEGACY_OPENAI") ?? undefined,
+        },
+        { fetch, openRealtime: undefined /* enabled only after the staging check of WebSocket auth in Deno */ },
+      );
+      if (r.warnings.length) console.warn("[TTS] router warnings:", r.warnings.join("; "));
+      if (!r.ok) return await degrade(r.reason === "all_providers_failed" ? "PROVIDER_UNAVAILABLE" : "NO_USABLE_PROVIDER");
+      return new Response(
+        JSON.stringify({
+          success: true, audioContent: base64Encode(r.audio), contentType: r.contentType, voice: selectedVoice, method: r.provider,
+          charCount: cleanedText.length, minutesUsed: estimatedMinutes, totalMinutesUsed: reservation.used / 60,
+          remainingMinutes: reservation.remaining / 60, audioCreditsUsed: reservation.used / 60,
+          audioCreditsRemaining: reservation.remaining < 0 ? -1 : reservation.remaining / 60,
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+    // Legacy path: never call a model after its documented shutdown; degrade to the device voice instead.
+    if (!usable("openai:tts-1", today)) return await degrade("MODEL_RETIRED");
 
     let response: Response | null = null;
     let lastError = "";

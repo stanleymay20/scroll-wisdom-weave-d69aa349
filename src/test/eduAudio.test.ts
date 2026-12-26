@@ -84,7 +84,8 @@ describe("edu-audio core", () => {
     expect(err(() => transition(v, "approved", "Reviewer", TODAY))).toBe("no_audio");
     expect(err(() => transition(v, "rejected", "Reviewer", TODAY))).toBe("no_reason");
     expect(err(() => transition(v1, "approved", "Reviewer", TODAY))).toBe("bad_transition");
-    const a = transition({ ...v, audioSha256: t1 }, "approved", "Reviewer", TODAY);
+    expect(err(() => transition({ ...v, audioSha256: t1 }, "approved", "Reviewer", TODAY))).toBe("not_verified");
+    const a = transition({ ...v, audioSha256: t1 }, "approved", "Reviewer", TODAY, null, { ok: true });
     expect(a.state).toBe("approved");
     expect(storagePath(a)).toBe("edu-audio/cgm-a1/13.01/v1/13.01_normal.mp3");
     expect(err(() => storagePath({ ...a, trackId: "../x" }))).toBe("bad_id");

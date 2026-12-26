@@ -57,6 +57,7 @@ export interface ModelInfo {
 export const MODELS: Record<string, ModelInfo> = {
   "openai:tts-1": { provider: "openai", model: "tts-1", supportsLanguageCode: false, supportsPhonemes: false, speedRange: [0.25, 4.0], sunset: "2027-01-06", maxChars: 4096 },
   "openai:gpt-4o-mini-tts": { provider: "openai", model: "gpt-4o-mini-tts", supportsLanguageCode: false, supportsPhonemes: false, speedRange: null, sunset: "2027-01-06", maxChars: 4096 },
+  "openai:gpt-realtime-2.1-mini": { provider: "openai", model: "gpt-realtime-2.1-mini", supportsLanguageCode: false, supportsPhonemes: false, speedRange: null, maxChars: 4096 },
   "elevenlabs:eleven_multilingual_v2": { provider: "elevenlabs", model: "eleven_multilingual_v2", supportsLanguageCode: false, supportsPhonemes: false, speedRange: [0.7, 1.2], maxChars: 2000 },
   "elevenlabs:eleven_turbo_v2_5": { provider: "elevenlabs", model: "eleven_turbo_v2_5", supportsLanguageCode: true, supportsPhonemes: false, speedRange: [0.7, 1.2], maxChars: 2000 },
   "elevenlabs:eleven_v3": { provider: "elevenlabs", model: "eleven_v3", supportsLanguageCode: true, supportsPhonemes: true, speedRange: [0.7, 1.2], maxChars: 2000 },
@@ -115,6 +116,7 @@ export function buildRequests(
   today: string,
 ): ProviderRequest[] {
   const m = modelInfo(modelKey, today);
+  if (m.model.startsWith("gpt-realtime")) throw new GateError("use_realtime", "Realtime models are not called through /v1/audio/speech; use speech/realtime.ts and verify the transcript");
   if (!segments.length) throw new GateError("empty", "No segments");
   const sp = speedFor(speed, m);
   if (speed === "slow" && sp === null && m.provider === "openai" && m.model === "gpt-4o-mini-tts") {
@@ -158,6 +160,27 @@ export function buildRequests(
     }
   }
   return reqs;
+}
+
+
+// ---------- v0.6: request validation and idempotency ----------
+
+export function validateRequest(p: { bookId?: unknown; trackId?: unknown; script?: unknown; lang?: unknown; voices?: unknown; modelKey?: unknown }): void {
+  if (typeof p.bookId !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(p.bookId)) throw new GateError("bad_id", "Invalid book id");
+  if (typeof p.trackId !== "string" || !/^C?\d+\.\d\d[a-z]?$/.test(p.trackId)) throw new GateError("bad_id", "Invalid track id");
+  if (typeof p.script !== "string" || !p.script.trim() || p.script.length > 20000) throw new GateError("bad_script", "Script missing or longer than 20,000 characters");
+  if (typeof p.lang !== "string" || !/^[a-z]{2}(-[A-Z]{2})?$/.test(p.lang)) throw new GateError("bad_lang", "Invalid language tag");
+  if (typeof p.modelKey !== "string" || !MODELS[p.modelKey]) throw new GateError("unknown_model", "Unknown model");
+  if (!p.voices || typeof p.voices !== "object") throw new GateError("no_voice", "No voices");
+  for (const v of Object.values(p.voices as Record<string, { voiceId?: unknown }>)) {
+    if (typeof v?.voiceId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(v.voiceId)) throw new GateError("bad_voice", "Invalid voice id");
+  }
+}
+
+/** One key per (book, track, speed, script, model, voices): a retry can never be billed twice. */
+export async function idempotencyKey(p: { bookId: string; trackId: string; speed: Speed; textSha256: string; modelKey: string; voices: VoiceMap }): Promise<string> {
+  const voices = Object.keys(p.voices).sort().map((k) => `${k}=${p.voices[k].provider}:${p.voices[k].voiceId}`).join(",");
+  return sha256Hex([p.bookId, p.trackId, p.speed, p.textSha256, p.modelKey, voices].join("|"));
 }
 
 // ---------- cost estimation and hard limits ----------
@@ -251,10 +274,11 @@ export interface TrackVersion {
   note: string | null;
 }
 
-export function transition(v: TrackVersion, to: ReviewState, who: string | null, at: string, note: string | null = null): TrackVersion {
+export function transition(v: TrackVersion, to: ReviewState, who: string | null, at: string, note: string | null = null, verified?: { ok: boolean }): TrackVersion {
   if (!TRANSITIONS[v.state].includes(to)) throw new GateError("bad_transition", `${v.state} → ${to} not allowed`);
   if ((to === "approved" || to === "rejected") && !who) throw new GateError("no_reviewer", "A named reviewer is required");
   if (to === "approved" && !v.audioSha256) throw new GateError("no_audio", "Cannot approve a version without stored audio");
+  if (to === "approved" && !verified?.ok) throw new GateError("not_verified", "Approval needs a passed exact-script and pronunciation check (verifyEducationalTake)");
   if (to === "rejected" && !note) throw new GateError("no_reason", "A rejection needs a reason");
   return { ...v, state: to, reviewer: who ?? v.reviewer, reviewedAt: to === "approved" || to === "rejected" ? at : v.reviewedAt, note: note ?? v.note };
 }
@@ -267,7 +291,7 @@ export function nextVersion(prev: TrackVersion | null, base: Omit<TrackVersion, 
 
 export async function sha256Hex(data: string | Uint8Array): Promise<string> {
   const bytes = typeof data === "string" ? new TextEncoder().encode(data.normalize("NFC")) : data;
-  const d = await crypto.subtle.digest("SHA-256", bytes);
+  const d = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 

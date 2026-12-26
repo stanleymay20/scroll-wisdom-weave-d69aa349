@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { usable } from "../_shared/speech/registry.ts";
 import { encode as base64Encode } from "https://deno.land/std@0.168.0/encoding/base64.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
@@ -107,6 +108,10 @@ serve(async (req) => {
     reservationActive = true;
 
     const selectedVoice = voice === "nova" ? "nova" : voice === "shimmer" ? "shimmer" : "alloy";
+    if (!usable("openai:tts-1", new Date().toISOString().slice(0, 10))) {
+      // Documented shutdown reached: do not call the retired model. The caller's text reply still works.
+      throw new Error("model_retired");
+    }
     const response = await fetch("https://api.openai.com/v1/audio/speech", {
       method: "POST",
       headers: {
@@ -143,6 +148,12 @@ serve(async (req) => {
     await refund();
     const errorMessage = error instanceof Error ? error.message : String(error);
     logStep("ERROR", { message: errorMessage });
+    if (errorMessage === "model_retired") {
+      return new Response(
+        JSON.stringify({ success: false, fallback: true, reason: "MODEL_RETIRED", error: "Premium voice is unavailable. Using your device voice." }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
     const status = errorMessage === "provider_rate_limited" ? 429 : 500;
     return new Response(
       JSON.stringify({ error: status === 429 ? "Rate limit exceeded. Please try again." : "Voice playback unavailable. Please try again." }),
