@@ -22,11 +22,11 @@ export const POLICY: Record<UseCase, { order: string[]; degrade: "browser" | "te
   tutoring: { order: ["openai:gpt-realtime-2.1-mini", "elevenlabs:eleven_turbo_v2_5"], degrade: "text_only", generateOnDemand: true },
 };
 
-export function planSpeech(useCase: UseCase, candidates: Candidate[], today: string, budgetOk: boolean): Plan {
+/** v0.7: no budget flag here any more; spending is decided per provider by the database (spend.ts). */
+export function planSpeech(useCase: UseCase, candidates: Candidate[], today: string): Plan {
   const p = POLICY[useCase];
   if (!p.generateOnDemand) return { kind: "serve_stored", note: "educational audio is served only from approved stored versions" };
   const warnings: string[] = [];
-  if (!budgetOk) return { kind: "degrade", to: p.degrade, reason: "budget", warnings };
   const attempts: string[] = [];
   for (const m of p.order) {
     const c = candidates.find((x) => x.model === m);
@@ -40,7 +40,7 @@ export function planSpeech(useCase: UseCase, candidates: Candidate[], today: str
   return { kind: "generate", attempts, warnings, degrade: p.degrade };
 }
 
-/** Cache key over everything that changes the audio. */
+/** Cache key over everything that changes the audio. @deprecated use cache.ts narrationCacheKey (scoped). */
 export async function cacheKey(parts: { model: string; voice: string; speed: number; lang: string; text: string }): Promise<string> {
   const s = [parts.model, parts.voice, parts.speed.toFixed(2), parts.lang, parts.text.normalize("NFC")].join("\u241f");
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));

@@ -1,27 +1,17 @@
 #!/usr/bin/env node
-// Lists hard-coded speech model ids that are deprecated, with days to shutdown.
-// Keep in step with supabase/functions/_shared/speech/registry.ts. Exit 1 only with --strict
-// when a referenced model is past its shutdown date and not behind the lifecycle guard.
+// CI lifecycle check (v0.7). Reads the single registry (supabase/functions/_shared/speech/models.json).
+// --strict: exit 1 if any non-comment reference to a model past its shutdown date has no exact lifecycle guard.
+// SPEECH_CHECK_DATE=YYYY-MM-DD overrides today (used in CI to test the day after a shutdown).
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-const SUNSET = { "tts-1": "2027-01-06", "tts-1-hd": "2027-01-06", "gpt-4o-mini-tts": "2027-01-06", "whisper-1": "2027-02-26", "gpt-4o-transcribe": "2027-02-26", "gpt-4o-mini-transcribe": "2027-02-26" };
+import { scan } from "./speech-model-scan.mjs";
+const models = JSON.parse(readFileSync("supabase/functions/_shared/speech/models.json", "utf8")).models;
 const today = process.env.SPEECH_CHECK_DATE || new Date().toISOString().slice(0, 10);
-const files = [];
-const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (f === "node_modules" || f.startsWith(".")) continue; statSync(p).isDirectory() ? walk(p) : /\.(ts|tsx|js|mjs)$/.test(f) && files.push(p); } };
-walk("supabase/functions"); walk("src");
-let blockedUnguarded = 0;
-for (const f of files) {
-  if (f.includes("_shared/speech/registry") || f.includes("/test")) continue;
-  const text = readFileSync(f, "utf8");
-  text.split("\n").forEach((l, i) => {
-    for (const [m, d] of Object.entries(SUNSET)) {
-      if (new RegExp(`["'\`]${m.replace(/[.-]/g, "\\$&")}["'\`]`).test(l)) {
-        const days = Math.round((Date.parse(d) - Date.parse(today)) / 864e5);
-        const guarded = /usable\(|speech\/registry|sunset:|planSpeech\(/.test(text);
-        if (days <= 0 && !guarded) blockedUnguarded++;
-        console.log(`${days <= 0 ? "BLOCKED" : days <= 45 ? "WARN" : "ok"}\t${m}\t${days} days\t${guarded ? "guarded" : "UNGUARDED"}\t${f}:${i + 1}`);
-      }
-    }
-  });
-}
-if (process.argv.includes("--strict") && blockedUnguarded) { console.error(`${blockedUnguarded} retired model reference(s) without a lifecycle guard`); process.exit(1); }
+const files = {};
+const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (f === "node_modules" || f.startsWith(".")) continue; statSync(p).isDirectory() ? walk(p) : /\.(ts|tsx|js|mjs|sql|toml)$/.test(f) && !/(_test\.ts|\.test\.tsx?)$/.test(f) && (files[p] = readFileSync(p, "utf8")); } };
+for (const d of ["supabase", "src", "scripts"]) { try { walk(d); } catch { /* missing dir */ } }
+const hits = scan(files, models, today);
+for (const h of hits) console.log(`${h.severity.toUpperCase()}\t${h.state}\t${h.model}\t${h.days} days\t${h.guarded ? "guarded" : "UNGUARDED"}${h.comment ? "\t(comment)" : ""}\t${h.file}:${h.line}`);
+const errors = hits.filter((h) => h.severity === "error");
+console.log(`${hits.length} reference(s); ${errors.length} unguarded retired reference(s); date ${today}`);
+if (process.argv.includes("--strict") && errors.length) process.exit(1);

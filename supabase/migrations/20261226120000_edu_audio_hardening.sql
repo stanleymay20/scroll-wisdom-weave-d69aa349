@@ -27,8 +27,9 @@ begin
   select * into r from public.edu_audio_reservations where idempotency_key = _key;
   if found then
     if r.status = 'released' then
-      -- a failed earlier attempt: reuse the key for a fresh reservation
-      delete from public.edu_audio_reservations where id = r.id;
+      -- a failed earlier attempt: the key is reused (v0.7 migration reopens the row in place;
+      -- no hard delete, so the reservation history is kept)
+      null;
     else
       return query select r.id, r.status, r.result_path, true; return;
     end if;
@@ -38,7 +39,9 @@ begin
   select coalesce(sum(amount_eur),0) into held from public.edu_audio_reservations where budget_id = _budget_id and status = 'reserved';
   if b.spent_eur + held + _amount_eur > b.limit_eur then raise exception 'edu_audio: limit exceeded'; end if;
   insert into public.edu_audio_reservations(idempotency_key, budget_id, amount_eur, status)
-    values (_key, _budget_id, _amount_eur, 'reserved') returning * into r;
+    values (_key, _budget_id, _amount_eur, 'reserved')
+    on conflict (idempotency_key) do update set status = 'reserved', amount_eur = excluded.amount_eur, updated_at = now()
+    returning * into r;
   return query select r.id, r.status, r.result_path, false;
 end $$;
 

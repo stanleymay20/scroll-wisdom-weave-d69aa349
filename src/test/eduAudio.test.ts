@@ -1,3 +1,4 @@
+import { discrepanciesFor } from "../../supabase/functions/_shared/speech/verify";
 import { describe, expect, it } from "vitest";
 import {
   applyPronunciation, assertMayGenerate, buildRequests, disclosure, estimateCost, exportManifest, GateError, MODELS,
@@ -85,7 +86,12 @@ describe("edu-audio core", () => {
     expect(err(() => transition(v, "rejected", "Reviewer", TODAY))).toBe("no_reason");
     expect(err(() => transition(v1, "approved", "Reviewer", TODAY))).toBe("bad_transition");
     expect(err(() => transition({ ...v, audioSha256: t1 }, "approved", "Reviewer", TODAY))).toBe("not_verified");
-    const a = transition({ ...v, audioSha256: t1 }, "approved", "Reviewer", TODAY, null, { ok: true });
+    // v0.7: approval needs checksum-bound evidence and an authenticated approver id, not a boolean
+    const REV = "4f1c2a3b-1d2e-4f5a-8b6c-7d8e9f0a1b2c", APP = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d";
+    const ev = { bookId: "cgm-a1", trackId: "13.01", speed: "normal" as const, version: 1, textSha256: t1, audioSha256: t1, providerTranscript: null, asrTranscript: script, asrModel: "whisper-small", discrepancies: discrepanciesFor(script, null, script), adjudications: [], pronunciation: { reviewerId: REV, verdict: "pass" as const, notes: "" } };
+    expect(err(() => transition({ ...v, audioSha256: t1 }, "approved", "Reviewer", TODAY, null, { evidence: ev, script }))).toBe("not_verified");
+    expect(err(() => transition({ ...v, audioSha256: t1 }, "approved", APP, TODAY, null, { evidence: { ...ev, audioSha256: "c".repeat(64) }, script }))).toBe("not_verified");
+    const a = transition({ ...v, audioSha256: t1 }, "approved", APP, TODAY, null, { evidence: ev, script });
     expect(a.state).toBe("approved");
     expect(storagePath(a)).toBe("edu-audio/cgm-a1/13.01/v1/13.01_normal.mp3");
     expect(err(() => storagePath({ ...a, trackId: "../x" }))).toBe("bad_id");

@@ -24,6 +24,10 @@
  *   best at or below 2,000 characters per request.
  */
 
+import { lifecycle, findModel } from "./speech/registry.ts";
+// speech-lifecycle-guard: modelInfo() checks every MODELS key with lifecycle() from the single registry
+import { assessEvidence, type VerificationEvidence } from "./speech/verify.ts";
+
 export type Provider = "openai" | "elevenlabs";
 export type Speed = "normal" | "slow";
 
@@ -49,14 +53,14 @@ export interface ModelInfo {
   supportsLanguageCode: boolean;
   supportsPhonemes: boolean;
   speedRange: [number, number] | null; // null: no speed parameter
-  sunset?: string; // ISO date after which the model must not be used
+  // v0.7: no lifecycle data here; shutdown dates come only from speech/models.json via the registry
   maxChars: number;
 }
 
 /** Known models. Facts as documented on 26 Dec 2026; re-check before use. */
 export const MODELS: Record<string, ModelInfo> = {
-  "openai:tts-1": { provider: "openai", model: "tts-1", supportsLanguageCode: false, supportsPhonemes: false, speedRange: [0.25, 4.0], sunset: "2027-01-06", maxChars: 4096 },
-  "openai:gpt-4o-mini-tts": { provider: "openai", model: "gpt-4o-mini-tts", supportsLanguageCode: false, supportsPhonemes: false, speedRange: null, sunset: "2027-01-06", maxChars: 4096 },
+  "openai:tts-1": { provider: "openai", model: "tts-1", supportsLanguageCode: false, supportsPhonemes: false, speedRange: [0.25, 4.0], maxChars: 4096 },
+  "openai:gpt-4o-mini-tts": { provider: "openai", model: "gpt-4o-mini-tts", supportsLanguageCode: false, supportsPhonemes: false, speedRange: null, maxChars: 4096 },
   "openai:gpt-realtime-2.1-mini": { provider: "openai", model: "gpt-realtime-2.1-mini", supportsLanguageCode: false, supportsPhonemes: false, speedRange: null, maxChars: 4096 },
   "elevenlabs:eleven_multilingual_v2": { provider: "elevenlabs", model: "eleven_multilingual_v2", supportsLanguageCode: false, supportsPhonemes: false, speedRange: [0.7, 1.2], maxChars: 2000 },
   "elevenlabs:eleven_turbo_v2_5": { provider: "elevenlabs", model: "eleven_turbo_v2_5", supportsLanguageCode: true, supportsPhonemes: false, speedRange: [0.7, 1.2], maxChars: 2000 },
@@ -74,7 +78,9 @@ export class GateError extends Error {
 export function modelInfo(key: string, today: string): ModelInfo {
   const m = MODELS[key];
   if (!m) throw new GateError("unknown_model", `Unknown model ${key}`);
-  if (m.sunset && today >= m.sunset) throw new GateError("model_sunset", `${key} is past its documented shutdown date ${m.sunset}`);
+  const lc = lifecycle(key, today); // single registry (A1.13)
+  if (lc.state === "blocked") throw new GateError("model_sunset", `${key} is past its documented shutdown date ${lc.entry?.shutdown}`);
+  if (lc.state === "unknown") throw new GateError("unknown_model", `${key} is not in the speech model registry`);
   return m;
 }
 
@@ -116,7 +122,7 @@ export function buildRequests(
   today: string,
 ): ProviderRequest[] {
   const m = modelInfo(modelKey, today);
-  if (m.model.startsWith("gpt-realtime")) throw new GateError("use_realtime", "Realtime models are not called through /v1/audio/speech; use speech/realtime.ts and verify the transcript");
+  if (findModel(modelKey)?.api === "realtime") throw new GateError("use_realtime", "Realtime models are not called through /v1/audio/speech; use speech/realtime.ts and verify the transcript");
   if (!segments.length) throw new GateError("empty", "No segments");
   const sp = speedFor(speed, m);
   if (speed === "slow" && sp === null && m.provider === "openai" && m.model === "gpt-4o-mini-tts") {
@@ -274,11 +280,19 @@ export interface TrackVersion {
   note: string | null;
 }
 
-export function transition(v: TrackVersion, to: ReviewState, who: string | null, at: string, note: string | null = null, verified?: { ok: boolean }): TrackVersion {
+/**
+ * v0.7 (A1.5): approval takes checksum-bound verification EVIDENCE and the approved script, not a boolean.
+ * The same rule is enforced again by the database (edu_audio_approve + trigger); this check fails early.
+ */
+export function transition(v: TrackVersion, to: ReviewState, who: string | null, at: string, note: string | null = null, approval?: { evidence: VerificationEvidence; script: string }): TrackVersion {
   if (!TRANSITIONS[v.state].includes(to)) throw new GateError("bad_transition", `${v.state} → ${to} not allowed`);
   if ((to === "approved" || to === "rejected") && !who) throw new GateError("no_reviewer", "A named reviewer is required");
   if (to === "approved" && !v.audioSha256) throw new GateError("no_audio", "Cannot approve a version without stored audio");
-  if (to === "approved" && !verified?.ok) throw new GateError("not_verified", "Approval needs a passed exact-script and pronunciation check (verifyEducationalTake)");
+  if (to === "approved") {
+    if (!approval?.evidence || typeof approval.script !== "string") throw new GateError("not_verified", "Approval needs verification evidence bound to the script and audio checksums");
+    const a = assessEvidence(approval.evidence, v, approval.script, who!);
+    if (a.ok === false) throw new GateError("not_verified", `Evidence does not allow approval: ${(a as { reasons: string[] }).reasons.join(", ")}`);
+  }
   if (to === "rejected" && !note) throw new GateError("no_reason", "A rejection needs a reason");
   return { ...v, state: to, reviewer: who ?? v.reviewer, reviewedAt: to === "approved" || to === "rejected" ? at : v.reviewedAt, note: note ?? v.note };
 }

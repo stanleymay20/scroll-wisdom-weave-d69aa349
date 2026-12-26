@@ -4,7 +4,9 @@ import { encode as base64Encode } from "https://deno.land/std@0.190.0/encoding/b
 import { gateDenied, gateResponse, recordGateEvent } from "../_shared/usage-gate.ts";
 import { BILLING_PLAN_LIMITS, billingPlanFor } from "../_shared/billing-plans.ts";
 import { usable } from "../_shared/speech/registry.ts";
-import { synthesizeNarration } from "../_shared/speech/narration.ts";
+import { synthesizeNarration, realtimeConnector } from "../_shared/speech/narration.ts";
+import { mintClientSecret, socketFactory } from "../_shared/speech/realtime.ts";
+import { reserveSpend, settleSpend } from "../_shared/speech/spend.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -237,7 +239,13 @@ serve(async (req) => {
           SPEECH_ENABLE_REALTIME: Deno.env.get("SPEECH_ENABLE_REALTIME") ?? undefined,
           SPEECH_ENABLE_LEGACY_OPENAI: Deno.env.get("SPEECH_ENABLE_LEGACY_OPENAI") ?? undefined,
         },
-        { fetch, openRealtime: undefined /* enabled only after the staging check of WebSocket auth in Deno */ },
+        {
+          fetch,
+          // v0.7: short-lived client secret (Authorization header over fetch) -> subprotocol WebSocket auth
+          connectRealtime: realtimeConnector(fetch, OPENAI_API_KEY ?? undefined, mintClientSecret, (s) => socketFactory(s)),
+          spend: { reserve: (r) => reserveSpend(supabase, r), settle: (id, o) => settleSpend(supabase, id, o) },
+          requestKey: crypto.randomUUID(),
+        },
       );
       if (r.warnings.length) console.warn("[TTS] router warnings:", r.warnings.join("; "));
       if (!r.ok) return await degrade(r.reason === "all_providers_failed" ? "PROVIDER_UNAVAILABLE" : "NO_USABLE_PROVIDER");

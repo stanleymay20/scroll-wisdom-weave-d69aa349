@@ -22,6 +22,10 @@ import {
   assertMayGenerate, buildRequests, disclosure, estimateCost, GateError, idempotencyKey, nextVersion, parseDialogue, validateRequest,
   type PronunciationRule, type RateCard, type RightsMetadata, sha256Hex, type Speed, storagePath, type VoiceMap,
 } from "../_shared/edu-audio.ts";
+import { validateAudio, concatMp3, AudioIntegrityError } from "../_shared/speech/audio.ts";
+import { discrepanciesFor, evidenceSha256 } from "../_shared/speech/verify.ts";
+
+const PROVIDER_TIMEOUT_MS = 60000; // A1.4: a call that exceeds this is treated as "billing uncertain"
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -44,6 +48,22 @@ serve(async (req) => {
   if (!u?.user) return json({ error: "auth_required" }, 401);
   const { data: isAdmin } = await sb.rpc("has_role", { _user_id: u.user.id, _role: "admin" });
   if (!isAdmin) return json({ error: "forbidden" }, 403);
+
+  // v0.7: record independent verification evidence for a stored version (A1.5/A1.7). The discrepancies are computed
+  // here from the approved script, never taken from the request; the script must match the stored checksum.
+  if (new URL(req.url).searchParams.get("action") === "record_verification") {
+    let v: { bookId: string; trackId: string; speed: "normal" | "slow"; version: number; script: string; providerTranscript: string | null; asrTranscript: string; asrModel: string };
+    try { v = await req.json(); } catch { return json({ error: "bad_json" }, 400); }
+    const { data: tr } = await sb.from("edu_audio_tracks").select("*").eq("book_id", v.bookId).eq("track_id", v.trackId).eq("speed", v.speed).eq("version", v.version).maybeSingle();
+    if (!tr || !tr.audio_sha256) return json({ error: "version_missing" }, 404);
+    if (await sha256Hex(v.script) !== tr.text_sha256) return json({ error: "script_checksum_mismatch" }, 409);
+    if (typeof v.asrTranscript !== "string" || !v.asrTranscript.trim() || typeof v.asrModel !== "string" || !v.asrModel.trim()) return json({ error: "asr_missing" }, 422);
+    const discrepancies = discrepanciesFor(v.script, v.providerTranscript ?? null, v.asrTranscript);
+    const evidence = { bookId: v.bookId, trackId: v.trackId, speed: v.speed, version: v.version, textSha256: tr.text_sha256, audioSha256: tr.audio_sha256, providerTranscript: v.providerTranscript ?? null, asrTranscript: v.asrTranscript, asrModel: v.asrModel, discrepancies, adjudications: [], pronunciation: null };
+    const { data: row, error } = await sb.from("edu_audio_verifications").insert({ book_id: v.bookId, track_id: v.trackId, speed: v.speed, version: v.version, text_sha256: tr.text_sha256, audio_sha256: tr.audio_sha256, provider_transcript: v.providerTranscript ?? null, asr_transcript: v.asrTranscript, asr_model: v.asrModel, discrepancies, evidence_sha256: await evidenceSha256(evidence), created_by: u.user.id }).select("id").single();
+    if (error) return json({ error: "record_failed" }, 500);
+    return json({ verificationId: row.id, discrepancies, next: discrepancies.length ? "adjudicate every discrepancy (edu_audio_adjudicate), then pronunciation review, then edu_audio_approve by a second admin" : "pronunciation review, then edu_audio_approve by a second admin" });
+  }
 
   let p: {
     bookId: string; trackId: string; script: string; lang: string; voices: VoiceMap; modelKey: string;
@@ -95,22 +115,30 @@ serve(async (req) => {
       const rv = Array.isArray(resv) ? resv[0] : resv;
       if (rv?.replay) { results.push({ speed: x.speed, replay: true, status: rv.status, path: rv.result_path }); continue; }
       let uploaded: string | null = null;
-      let billed = false; // once a provider returned audio, the cost is real even if storage fails
+      let sentAny = false; // once a request was sent, the provider may bill even if we never see a response
+      let billed = false;
       try {
         const parts: Uint8Array[] = [];
         for (const r of x.reqs) {
-          const res = r.provider === "openai"
-            ? await fetch("https://api.openai.com" + r.endpoint, { method: "POST", headers: { Authorization: `Bearer ${Deno.env.get("OPENAI_API_KEY")}`, "Content-Type": "application/json" }, body: JSON.stringify(r.body) })
-            : await fetch("https://api.elevenlabs.io" + r.endpoint, { method: "POST", headers: { "xi-api-key": Deno.env.get("ELEVENLABS_API_KEY") ?? "", "Content-Type": "application/json", Accept: "audio/mpeg" }, body: JSON.stringify(r.body) });
+          const ctl = new AbortController();
+          const timer = setTimeout(() => ctl.abort(), PROVIDER_TIMEOUT_MS);
+          let res: Response;
+          try {
+            sentAny = true;
+            res = r.provider === "openai"
+              ? await fetch("https://api.openai.com" + r.endpoint, { method: "POST", signal: ctl.signal, headers: { Authorization: `Bearer ${Deno.env.get("OPENAI_API_KEY")}`, "Content-Type": "application/json" }, body: JSON.stringify(r.body) })
+              : await fetch("https://api.elevenlabs.io" + r.endpoint, { method: "POST", signal: ctl.signal, headers: { "xi-api-key": Deno.env.get("ELEVENLABS_API_KEY") ?? "", "Content-Type": "application/json", Accept: "audio/mpeg" }, body: JSON.stringify(r.body) });
+          } finally { clearTimeout(timer); }
           if (!res.ok) throw new Error(`provider ${r.provider} ${res.status}${parts.length ? " partial_billed" : ""}`);
-          parts.push(new Uint8Array(await res.arrayBuffer()));
+          const body = new Uint8Array(await res.arrayBuffer());
+          validateAudio(body, res.headers.get("content-type"), "mp3"); // A1.18: real MP3, declared as MP3, not truncated
+          parts.push(body);
         }
         billed = parts.length === x.reqs.length;
-        const audio = new Uint8Array(parts.reduce((n, a) => n + a.length, 0));
-        let o = 0; for (const a of parts) { audio.set(a, o); o += a.length; }
+        const audio = concatMp3(parts); // strips repeated ID3 headers between segments
         const { data: prev } = await sb.from("edu_audio_tracks").select("*").eq("book_id", p.bookId).eq("track_id", p.trackId).eq("speed", x.speed).order("version", { ascending: false }).limit(1).maybeSingle();
         const v = nextVersion(prev ? { bookId: prev.book_id, trackId: prev.track_id, speed: prev.speed, version: prev.version, textSha256: prev.text_sha256, audioSha256: prev.audio_sha256, state: prev.state, reviewer: prev.reviewer, reviewedAt: prev.reviewed_at, note: prev.note } : null, { bookId: p.bookId, trackId: p.trackId, speed: x.speed, textSha256 });
-        const version = prev && v === prev ? prev.version + 1 : v.version; // same text, new take: still a new version
+        const version = prev && v === prev ? prev.version + 1 : v.version;
         const audioSha256 = await sha256Hex(audio);
         const path = storagePath({ ...v, version });
         const up = await sb.storage.from("edu-audio").upload(path, audio, { contentType: "audio/mpeg", upsert: false });
@@ -119,15 +147,22 @@ serve(async (req) => {
         const ins = await sb.from("edu_audio_tracks").insert({ book_id: v.bookId, track_id: v.trackId, speed: v.speed, version, text_sha256: v.textSha256, audio_sha256: audioSha256, state: "generated", storage_path: path, model_key: p.modelKey, disclosure: disclosure(provider, p.voiceName ?? "unknown"), rights_id: rightsRow.id, created_by: u.user.id });
         if (ins.error) throw ins.error;
         const cm = await sb.rpc("edu_audio_commit", { _reservation_id: rv.reservation_id, _result_path: path, _note: `${p.bookId} ${p.trackId} ${x.speed} v${version}` });
-        if (cm.error) throw cm.error;
-        results.push({ speed: x.speed, version, path, audioSha256, state: "generated" });
+        if (cm.error) throw cm.error; // the track row exists; a retry with the same key replays instead of paying twice
+        results.push({ speed: x.speed, version, path, audioSha256, state: "generated", commit: cm.data });
       } catch (err) {
         if (uploaded) await sb.storage.from("edu-audio").remove([uploaded]); // rollback orphan file
         if (uploaded) await sb.from("edu_audio_tracks").delete().eq("storage_path", uploaded).eq("state", "generated");
-        if (billed || parts_billed(err)) await sb.rpc("edu_audio_commit", { _reservation_id: rv.reservation_id, _result_path: null, _note: `${p.bookId} ${p.trackId} ${x.speed}: provider billed, storage or record failed` });
-        else await sb.rpc("edu_audio_release", { _reservation_id: rv.reservation_id });
-        console.error("[edu-audio] generation failed and was rolled back", err);
-        return json({ error: "provider_or_storage_failed", completed: results }, 502);
+        const aborted = (err as Error)?.name === "AbortError";
+        const integrity = err instanceof AudioIntegrityError;
+        if (billed || parts_billed(err) || integrity) {
+          // the provider delivered (and billed) at least one body: record the spend
+          await sb.rpc("edu_audio_commit", { _reservation_id: rv.reservation_id, _result_path: null, _note: `${p.bookId} ${p.trackId} ${x.speed}: billed, but ${integrity ? "audio failed integrity" : "storage or record failed"}` });
+        } else if (aborted || (sentAny && /fetch|network|connection/i.test(String((err as Error)?.message)))) {
+          // A1.9: we cannot know whether the provider billed: hold the money and flag for reconciliation
+          await sb.rpc("edu_audio_mark_uncertain", { _reservation_id: rv.reservation_id, _note: `${p.bookId} ${p.trackId} ${x.speed}: ${aborted ? "timeout" : "network"} after request was sent` });
+        } else await sb.rpc("edu_audio_release", { _reservation_id: rv.reservation_id });
+        console.error("[edu-audio] generation failed and was rolled back", (err as Error)?.name, (err as Error)?.message);
+        return json({ error: aborted ? "provider_timeout_billing_uncertain" : integrity ? "audio_integrity" : "provider_or_storage_failed", completed: results }, 502);
       }
     }
     return json({ dryRun: false, results });
