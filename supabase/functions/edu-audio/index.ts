@@ -24,6 +24,7 @@ import {
 } from "../_shared/edu-audio.ts";
 import { validateAudio, concatMp3, AudioIntegrityError } from "../_shared/speech/audio.ts";
 import { discrepanciesFor, evidenceSha256 } from "../_shared/speech/verify.ts";
+import { studioAction } from "./studio.ts";
 
 const PROVIDER_TIMEOUT_MS = 60000; // A1.4: a call that exceeds this is treated as "billing uncertain"
 
@@ -51,9 +52,14 @@ serve(async (req) => {
 
   // v0.7: record independent verification evidence for a stored version (A1.5/A1.7). The discrepancies are computed
   // here from the approved script, never taken from the request; the script must match the stored checksum.
-  if (new URL(req.url).searchParams.get("action") === "record_verification") {
-    let v: { bookId: string; trackId: string; speed: "normal" | "slow"; version: number; script: string; providerTranscript: string | null; asrTranscript: string; asrModel: string };
-    try { v = await req.json(); } catch { return json({ error: "bad_json" }, 400); }
+  // v0.8: the action may be named in the query (?action=...) or in the JSON body ({ action: ... }).
+  // deno-lint-ignore no-explicit-any
+  let body: any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  try { body = await req.json(); } catch { return json({ error: "bad_json" }, 400); }
+  if (!body || typeof body !== "object") return json({ error: "bad_json" }, 400);
+  const action = new URL(req.url).searchParams.get("action") ?? (typeof body.action === "string" ? body.action : null);
+  if (action === "record_verification") {
+    const v: { bookId: string; trackId: string; speed: "normal" | "slow"; version: number; script: string; providerTranscript: string | null; asrTranscript: string; asrModel: string } = body;
     const { data: tr } = await sb.from("edu_audio_tracks").select("*").eq("book_id", v.bookId).eq("track_id", v.trackId).eq("speed", v.speed).eq("version", v.version).maybeSingle();
     if (!tr || !tr.audio_sha256) return json({ error: "version_missing" }, 404);
     if (await sha256Hex(v.script) !== tr.text_sha256) return json({ error: "script_checksum_mismatch" }, 409);
@@ -65,11 +71,19 @@ serve(async (req) => {
     return json({ verificationId: row.id, discrepancies, next: discrepancies.length ? "adjudicate every discrepancy (edu_audio_adjudicate), then pronunciation review, then edu_audio_approve by a second admin" : "pronunciation review, then edu_audio_approve by a second admin" });
   }
 
-  let p: {
-    bookId: string; trackId: string; script: string; lang: string; voices: VoiceMap; modelKey: string;
-    pronunciation?: PronunciationRule[]; speeds?: Speed[]; dryRun?: boolean; budgetId?: string; voiceName?: string;
-  };
-  try { p = await req.json(); } catch { return json({ error: "bad_json" }, 400); }
+  // v0.8 Audio Production Studio actions (admin only; see studio.ts)
+  if (action && action !== "generate") return await studioAction(action, body, sb, u.user.id, auth, generate);
+  return await generate(sb, u.user.id, body as GenerationRequest);
+});
+
+export type GenerationRequest = {
+  bookId: string; trackId: string; script: string; lang: string; voices: VoiceMap; modelKey: string;
+  pronunciation?: PronunciationRule[]; speeds?: Speed[]; dryRun?: boolean; budgetId?: string; voiceName?: string; scriptVersion?: number;
+};
+
+/** The generation path (dry run by default). Used by a direct admin request and by the Studio queue runner. */
+// deno-lint-ignore no-explicit-any
+async function generate(sb: any, userId: string, p: GenerationRequest): Promise<Response> { // eslint-disable-line @typescript-eslint/no-explicit-any
   const today = new Date().toISOString().slice(0, 10);
   const speeds: Speed[] = p.speeds?.length ? p.speeds : ["normal", "slow"];
   try {
@@ -77,7 +91,7 @@ serve(async (req) => {
     const segments = parseDialogue(p.script, p.lang);
     const textSha256 = await sha256Hex(p.script);
     const { data: rateRows } = await sb.from("edu_audio_rates").select("model_key, eur_per_million_chars, source, checked_on");
-    const rates: RateCard = Object.fromEntries((rateRows ?? []).map((r) => [r.model_key, { eurPerMillionChars: Number(r.eur_per_million_chars), source: r.source, checkedOn: r.checked_on }]));
+    const rates: RateCard = Object.fromEntries((rateRows ?? []).map((r: { model_key: string; eur_per_million_chars: number | string; source: string; checked_on: string }) => [r.model_key, { eurPerMillionChars: Number(r.eur_per_million_chars), source: r.source, checkedOn: r.checked_on }]));
     const plan = speeds.map((speed) => {
       const reqs = buildRequests(segments, p.voices, p.modelKey, speed, p.pronunciation ?? [], today);
       let estimateEur: number | null = null, estimateError: string | null = null;
@@ -144,7 +158,7 @@ serve(async (req) => {
         const up = await sb.storage.from("edu-audio").upload(path, audio, { contentType: "audio/mpeg", upsert: false });
         if (up.error) throw up.error;
         uploaded = path;
-        const ins = await sb.from("edu_audio_tracks").insert({ book_id: v.bookId, track_id: v.trackId, speed: v.speed, version, text_sha256: v.textSha256, audio_sha256: audioSha256, state: "generated", storage_path: path, model_key: p.modelKey, disclosure: disclosure(provider, p.voiceName ?? "unknown"), rights_id: rightsRow.id, created_by: u.user.id });
+        const ins = await sb.from("edu_audio_tracks").insert({ book_id: v.bookId, track_id: v.trackId, speed: v.speed, version, text_sha256: v.textSha256, audio_sha256: audioSha256, state: "generated", storage_path: path, model_key: p.modelKey, disclosure: disclosure(provider, p.voiceName ?? "unknown"), rights_id: rightsRow.id, created_by: userId, script_version: p.scriptVersion ?? null });
         if (ins.error) throw ins.error;
         const cm = await sb.rpc("edu_audio_commit", { _reservation_id: rv.reservation_id, _result_path: path, _note: `${p.bookId} ${p.trackId} ${x.speed} v${version}` });
         if (cm.error) throw cm.error; // the track row exists; a retry with the same key replays instead of paying twice
@@ -171,4 +185,4 @@ serve(async (req) => {
     console.error("[edu-audio]", e);
     return json({ error: "internal" }, 500);
   }
-});
+}

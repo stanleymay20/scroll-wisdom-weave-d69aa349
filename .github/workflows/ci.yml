@@ -274,6 +274,7 @@ jobs:
           deno test supabase/functions/_shared/onix_test.ts
           deno test supabase/functions/_shared/edu-audio_test.ts
           deno test supabase/functions/_shared/speech/speech_test.ts
+          deno test supabase/functions/_shared/audio-studio_test.ts
           node scripts/check-speech-models.mjs
           deno test supabase/functions/_shared/structuralConsistency_test.ts
           deno test supabase/functions/_shared/assetRights_test.ts

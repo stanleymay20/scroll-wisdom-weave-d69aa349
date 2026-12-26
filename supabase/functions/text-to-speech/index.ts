@@ -4,9 +4,10 @@ import { encode as base64Encode } from "https://deno.land/std@0.190.0/encoding/b
 import { gateDenied, gateResponse, recordGateEvent } from "../_shared/usage-gate.ts";
 import { BILLING_PLAN_LIMITS, billingPlanFor } from "../_shared/billing-plans.ts";
 import { usable } from "../_shared/speech/registry.ts";
-import { synthesizeNarration, realtimeConnector } from "../_shared/speech/narration.ts";
+import { synthesizeNarration, realtimeConnector, type NarrationResult } from "../_shared/speech/narration.ts";
 import { mintClientSecret, socketFactory } from "../_shared/speech/realtime.ts";
 import { reserveSpend, settleSpend } from "../_shared/speech/spend.ts";
+import { bookReadableByCaller, cachedNarrationBytes, supabaseCacheStore } from "../_shared/speech/cache.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -67,7 +68,6 @@ serve(async (req) => {
     console.log("[TTS] Request params:", { textLength: body.text?.length, voice: body.voice });
 
     const { text, voice = "alloy", language = "en" } = body;
-    void language;
 
     if (!text) {
       return new Response(
@@ -230,7 +230,7 @@ serve(async (req) => {
       );
     };
     if (Deno.env.get("SPEECH_ROUTER") === "enabled") {
-      const r = await synthesizeNarration(
+      const synth = () => synthesizeNarration(
         { text: cleanedText, voice: selectedVoice, today },
         {
           OPENAI_API_KEY, ELEVENLABS_API_KEY: Deno.env.get("ELEVENLABS_API_KEY") ?? undefined,
@@ -247,11 +247,41 @@ serve(async (req) => {
           requestKey: crypto.randomUUID(),
         },
       );
+      // v0.8 narration cache: only for book narration, only when enabled, and only after the CALLER'S own token has
+      // shown (through the books table's RLS) that they may read this book. Tutoring and typed text are never cached.
+      const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+      let contentVersion: string | null = null;
+      if (Deno.env.get("SPEECH_CACHE") === "enabled" && body.useCase === "narration" && typeof body.bookId === "string" && anonKey) {
+        const caller = createClient(Deno.env.get("SUPABASE_URL")!, anonKey, { auth: { persistSession: false }, global: { headers: { Authorization: authHeader } } });
+        contentVersion = await bookReadableByCaller(caller, body.bookId);
+      }
+      let r: NarrationResult;
+      let cacheHit = false;
+      if (contentVersion) {
+        const held: { routed: NarrationResult | null } = { routed: null };
+        const hex = async (b: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", b))].map((x) => x.toString(16).padStart(2, "0")).join("");
+        try {
+          const c = await cachedNarrationBytes(supabaseCacheStore(supabase), { useCase: "narration", scope: `book:${body.bookId}`, contentVersion, provider: "router", model: "narration", voice: selectedVoice, speed: 1, lang: String(language ?? "en"), text: cleanedText, now: new Date().toISOString() },
+            async () => {
+              const g = await synth();
+              held.routed = g;
+              if (!g.ok) throw new Error("router_failed");
+              return { audio: g.audio, contentType: g.contentType, audioSha256: await hex(g.audio) };
+            }, hex);
+          cacheHit = c.hit;
+          r = held.routed ?? { ok: true, audio: c.audio, contentType: c.contentType, provider: "cache", model: "cache", transcript: null, warnings: [] };
+        } catch {
+          // a cache problem never blocks narration; a provider failure is reported once, not retried here
+          r = held.routed ?? await synth();
+        }
+      } else {
+        r = await synth();
+      }
       if (r.warnings.length) console.warn("[TTS] router warnings:", r.warnings.join("; "));
       if (!r.ok) return await degrade(r.reason === "all_providers_failed" ? "PROVIDER_UNAVAILABLE" : "NO_USABLE_PROVIDER");
       return new Response(
         JSON.stringify({
-          success: true, audioContent: base64Encode(r.audio), contentType: r.contentType, voice: selectedVoice, method: r.provider,
+          success: true, audioContent: base64Encode(r.audio), contentType: r.contentType, voice: selectedVoice, method: cacheHit ? "cache" : r.provider, cached: cacheHit,
           charCount: cleanedText.length, minutesUsed: estimatedMinutes, totalMinutesUsed: reservation.used / 60,
           remainingMinutes: reservation.remaining / 60, audioCreditsUsed: reservation.used / 60,
           audioCreditsRemaining: reservation.remaining < 0 ? -1 : reservation.remaining / 60,

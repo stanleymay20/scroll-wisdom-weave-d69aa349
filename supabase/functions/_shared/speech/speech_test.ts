@@ -293,3 +293,17 @@ Deno.test("cache purge: objects removed before rows; scope validated; batches un
   assertEquals(log, ["objects:p0,p1", "rows:k0,k1", "objects:p2", "rows:k2"]);
   await assertRejects(() => purgeNarrationCache(sb as unknown as Parameters<typeof purgeNarrationCache>[0], { scope: "user:x" as never, now: "x" }));
 });
+
+// v0.8: retirements re-checked on 26 Dec 2026 against the OpenAI deprecations page.
+Deno.test("v0.8 registry: Realtime mini and 4o-realtime retire on 20 Jan 2027; snapshots follow their base", () => {
+  for (const id of ["openai:gpt-realtime-mini", "openai:gpt-realtime-mini-2025-12-15", "openai:gpt-4o-realtime", "openai:gpt-realtime-2025-08-28"]) {
+    assertEquals(usable(id, "2027-01-19"), true, id);
+    assertEquals(usable(id, "2027-01-20"), false, id);
+  }
+  assertEquals(usable("openai:gpt-realtime-2.1", "2027-03-01"), true);
+});
+Deno.test("v0.8 registry: the 2025-03-20 mini-transcribe snapshot retires before its base model", () => {
+  assertEquals(usable("openai:gpt-4o-mini-transcribe-2025-03-20", "2027-01-20"), false);
+  assertEquals(usable("openai:gpt-4o-mini-transcribe", "2027-01-20"), true);
+  assertEquals(usable("openai:gpt-4o-mini-transcribe-2025-12-15", "2027-02-26"), false);
+});
