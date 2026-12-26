@@ -2,7 +2,7 @@
 // This closes the ops loop for cases where a creator paid but the entitlement
 // gate still appears locked due to delayed/missed webhook processing.
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import Stripe from "https://esm.sh/stripe@18.5.0";
+import Stripe from "npm:stripe@18.5.0";
 import { creatorTierForProduct, resolveStripeCatalogue } from "../_shared/stripe-catalogue.ts";
 import { subscriptionPeriod } from "../_shared/stripe-fields.ts";
 

@@ -3,7 +3,7 @@
 // events — including denied attempts. Use from every edge function that
 // touches a protected surface.
 
-import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { SupabaseClient } from "npm:@supabase/supabase-js@2.45.0";
 
 export type GuardAction =
   | "publish"

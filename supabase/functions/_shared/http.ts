@@ -6,8 +6,8 @@
 //   import { corsHeaders, json, badRequest, unauthorized,
 //            requireUser, validateBody, rateLimit } from "../_shared/http.ts";
 
-import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { z, ZodSchema } from "https://esm.sh/zod@3.23.8";
+import { createClient, SupabaseClient } from "npm:@supabase/supabase-js@2.45.0";
+import { z, ZodSchema } from "npm:zod@3.23.8";
 import { captureEdgeException, initEdgeErrorTracking } from "./error-tracking.ts";
 
 await initEdgeErrorTracking();

@@ -16,7 +16,7 @@
 // TODO(phase2): asset provenance, organization role inheritance,
 // citation freezing, signed event bus, plugin export registry.
 
-import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { SupabaseClient } from "npm:@supabase/supabase-js@2.45.0";
 
 export type Capability =
   | "canEditWork"

@@ -53,11 +53,11 @@ jobs:
           deno-version: ${{ env.DENO_VERSION }}
       - name: Type-check interactive voice functions
         run: |
-          deno check supabase/functions/voice-stt/index.ts
-          deno check supabase/functions/voice-tts/index.ts
-          deno check supabase/functions/voice-conversation/index.ts
+          deno check --config supabase/functions/deno.json supabase/functions/voice-stt/index.ts
+          deno check --config supabase/functions/deno.json supabase/functions/voice-tts/index.ts
+          deno check --config supabase/functions/deno.json supabase/functions/voice-conversation/index.ts
       - name: Test interactive voice quota calculations
-        run: deno test supabase/functions/_shared/interactive-voice-gate_test.ts
+        run: deno test --config supabase/functions/deno.json supabase/functions/_shared/interactive-voice-gate_test.ts
       - name: Require gateway JWT verification for paid voice endpoints
         run: |
           python3 - <<'PY'

@@ -1,4 +1,4 @@
-import { PDFDocument, degrees, rgb } from "https://esm.sh/pdf-lib@1.17.1";
+import { PDFDocument, degrees, rgb } from "npm:pdf-lib@1.17.1";
 import { isValidIsbn13, normalizeIsbn13 } from "./isbn.ts";
 import { embedUnicodePdfFonts, installUnicodePdfTextGuard } from "./pdf-unicode-fonts.ts";
 import { assertPdfGlyphCoverage, normalizePdfText } from "./pdf-unicode.ts";
