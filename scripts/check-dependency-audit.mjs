@@ -2,10 +2,14 @@ import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 
 const policy = JSON.parse(await readFile(new URL("../security/audit-exceptions.json", import.meta.url), "utf8"));
-const expiry = new Date(`${policy.expires}T23:59:59Z`);
-if (!Number.isFinite(expiry.valueOf()) || Date.now() > expiry.valueOf()) {
-  console.error(`Dependency-audit exceptions expired on ${policy.expires}; review and remove or explicitly renew them.`);
-  process.exit(1);
+// Exceptions must carry an expiry date; with no exceptions there is nothing to expire, and the audit below
+// runs with no --ignore at all (strictly stronger than any exception policy).
+if (policy.advisories.length > 0) {
+  const expiry = new Date(`${policy.expires}T23:59:59Z`);
+  if (!Number.isFinite(expiry.valueOf()) || Date.now() > expiry.valueOf()) {
+    console.error(`Dependency-audit exceptions expired on ${policy.expires}; review and remove or explicitly renew them.`);
+    process.exit(1);
+  }
 }
 
 const stripAnsi = (value) => value.replace(/\x1B\[[0-?]*[ -\/]*[@-~]/g, "");
@@ -77,6 +81,8 @@ if (result.status !== 0) {
   process.exit(result.status ?? 1);
 }
 console.log(
-  `Dependency audit passed; ${policy.advisories.length} reviewed exceptions on ${expectedPaths.size || "unconstrained"} ` +
-    `production path(s) expire ${policy.expires}.`,
+  policy.advisories.length === 0
+    ? "Dependency audit passed with no exceptions: no high or critical production advisory."
+    : `Dependency audit passed; ${policy.advisories.length} reviewed exceptions on ${expectedPaths.size || "unconstrained"} ` +
+        `production path(s) expire ${policy.expires}.`,
 );
