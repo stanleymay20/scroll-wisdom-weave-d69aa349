@@ -154,7 +154,12 @@ export async function studioAction(action: string, b: any, sb: SB, userId: strin
       }
       return failed.length
         ? json({ ok: true, withdrawn: true, publicCopyRemoved: false, retry: failed, warning: "withdrawn, but the public copy could not be removed; run withdraw cleanup again" }, 202)
-        : json({ ok: true, withdrawn: true, publicCopyRemoved: true });
+        // v0.10: measured on staging (free plan): the Storage CDN keeps serving a deleted public object for about 60 s,
+        // whatever Cache-Control the object carries (max-age=0 and no-cache included). The stable link stops at once,
+        // because edu_audio_public_lookup returns nothing after withdrawal; only an already-known file address can
+        // still be fetched from the CDN cache until it expires.
+        : json({ ok: true, withdrawn: true, publicCopyRemoved: true, stableLinkActive: false, cachedFileMayRemainSeconds: 60,
+            note: "Withdrawn. The stable link and QR code stop working now. A copy already cached by the CDN can still be fetched at its old file address for about a minute." });
     }
     case "publish": {
       // Copies the approved file to the public bucket after re-checking its checksum. Playback of a published track
@@ -167,7 +172,7 @@ export async function studioAction(action: string, b: any, sb: SB, userId: strin
       if (await sha256Hex(bytes) !== t.audio_sha256) return json({ error: "checksum_mismatch", reason: "stored file differs from the approved audio" }, 409);
       const kind = sniff(bytes) === "wav" ? "wav" : "mp3";
       const path = publicPath(t.book_id, t.track_id, t.speed, t.version, kind);
-      const up = await sb.storage.from("edu-audio-published").upload(path, bytes, { contentType: kind === "wav" ? "audio/wav" : "audio/mpeg", upsert: false, cacheControl: "60" }); // v0.9: short CDN cache so a withdrawal takes effect quickly
+      const up = await sb.storage.from("edu-audio-published").upload(path, bytes, { contentType: kind === "wav" ? "audio/wav" : "audio/mpeg", upsert: false, cacheControl: "60" }); // the CDN applies its own ~60 s minimum (measured v0.10); a lower value does not shorten withdrawal
       if (up.error && !/exists/i.test(String(up.error.message))) return json({ error: "storage_failed" }, 502);
       const ins = await sb.from("edu_audio_publications").insert({ book_id: t.book_id, track_id: t.track_id, speed: t.speed, version: t.version, public_path: path, audio_sha256: t.audio_sha256, published_by: userId });
       if (ins.error) {

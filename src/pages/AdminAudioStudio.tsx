@@ -405,7 +405,7 @@ function PublishTab({ book }: { book: string }) {
                   <div className="font-mono">{p.track_id} · {p.speed} · v{p.version}</div>
                   {link && <a className="break-all text-primary underline" href={link}>{link}</a>}
                   <div className="font-mono text-xs text-muted-foreground">sha256 {String(p.audio_sha256).slice(0, 16)}…</div>
-                  <AsyncButton size="sm" variant="outline" onClick={() => act("Withdrawn", () => studio("withdraw", { bookId: book, trackId: p.track_id, speed: p.speed, reason }), reload)}>Withdraw</AsyncButton>
+                  <AsyncButton size="sm" variant="outline" onClick={() => act("Withdrawn. The stable link stops now; a cached copy at the old file address expires within about a minute", () => studio("withdraw", { bookId: book, trackId: p.track_id, speed: p.speed, reason }), reload)}>Withdraw</AsyncButton>
                 </div>
               </div>
             );
