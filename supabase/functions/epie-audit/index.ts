@@ -4,7 +4,7 @@
  * Real per-layer logic lands in subsequent phases; this scaffold creates the
  * audit row, computes a heuristic score, and returns the structured result.
  */
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
+import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",

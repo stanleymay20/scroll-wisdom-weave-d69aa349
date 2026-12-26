@@ -1,6 +1,6 @@
 // connect-shopify — generate OAuth authorize URL for a creator's Shopify store.
 // Caller must be authenticated and provide their *.myshopify.com shop domain.
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.116.0";
 import { safeReturnUrl } from "../_shared/oauth-return-url.ts";
 
 const cors = {

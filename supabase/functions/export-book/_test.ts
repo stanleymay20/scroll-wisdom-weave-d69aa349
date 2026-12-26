@@ -706,7 +706,7 @@ Deno.test("canonical EPUB: zip contains OPF + nav + chapter files", async () => 
 });
 // Unicode contracts exercise the same exported functions used by the handler,
 // including the legacy fallback and direct KDP paths.
-import { PDFDocument, PDFDict, PDFName, PDFRawStream, PDFFont, PDFArray, decodePDFRawStream } from "https://esm.sh/pdf-lib@1.17.1";
+import { PDFDocument, PDFDict, PDFName, PDFRawStream, PDFFont, PDFArray, decodePDFRawStream } from "npm:pdf-lib@1.17.1";
 import { UnsupportedPdfGlyphError } from "../_shared/pdf-unicode.ts";
 
 const unicodeFixture = "ɛ ɔ α β ∑ ∫ ≤ ≥ — שלום";

@@ -15,7 +15,7 @@
 //  10. Upsert external_publications + publishing_audit_log + telemetry events.
 //  11. record_platform_connection_outcome RPC keeps consecutive_failures
 //      authoritative on the DB for dashboards.
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.116.0";
 import { decryptToken } from "../_shared/crypto-tokens.ts";
 import { requireCreatorCapability, snapshotEntitlement } from "../_shared/entitlements.ts";
 import { logPublishEvent } from "../_shared/publishing-audit.ts";

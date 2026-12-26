@@ -18,7 +18,7 @@
 // because it requires a new `ai_response_cache` table; the existing tables do
 // not have a `response_body` column. Documented in the sprint plan.
 
-import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.116.0";
 
 export type RouterTask =
   | "outline" | "draft" | "compress" | "polish" | "stress_test"

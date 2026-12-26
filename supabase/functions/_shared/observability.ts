@@ -2,7 +2,7 @@
 // Shared utilities for correlation IDs, financial event logging,
 // export job telemetry, and severity escalation.
 
-import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2.45.0";
 
 /** Generate or extract a correlation id. Prefer caller-provided ids when present. */
 export function correlationId(req?: Request, fallback?: string): string {

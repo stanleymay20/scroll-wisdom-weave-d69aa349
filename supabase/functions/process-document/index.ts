@@ -11,7 +11,7 @@
  * 7. Create book + chapters in database
  */
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2.116.0';
 import { corsHeaders, preflight, requireUser, enforceDurableRateLimit, serviceClient, json as httpJson } from '../_shared/http.ts';
 
 Deno.serve(async (req) => {

@@ -1,4 +1,4 @@
-import { PDFDocument } from "https://esm.sh/pdf-lib@1.17.1";
+import { PDFDocument } from "npm:pdf-lib@1.17.1";
 
 export type ProductionArtifactStatus = "ready" | "needs_review" | "blocked";
 export type ProductionArtifactSeverity = "blocker" | "warning";
