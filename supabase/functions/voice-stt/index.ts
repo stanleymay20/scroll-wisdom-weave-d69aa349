@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { guardModel } from "../_shared/speech-lifecycle.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   estimateWebmSeconds,
@@ -176,7 +177,8 @@ serve(async (req) => {
       }
     }
 
-    if (!transcriptText && OPENAI_API_KEY) {
+    // whisper-1 shuts down on 2027-02-26: after that only ElevenLabs is tried (replacement model not yet evaluated).
+    if (!transcriptText && OPENAI_API_KEY && guardModel("whisper-1")) {
       const formData = new FormData();
       const blob = new Blob([binaryAudio.buffer as ArrayBuffer], { type: "audio/webm" });
       formData.append("file", blob, "audio.webm");

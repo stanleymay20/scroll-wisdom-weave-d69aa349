@@ -172,6 +172,8 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: ${{ env.DENO_VERSION }}
+      - name: Retired speech models are only sent behind the lifecycle guard
+        run: node scripts/check-retired-speech-model-guard.mjs
       - name: Verify frozen Edge dependency lock
         shell: bash
         run: |
@@ -270,6 +272,7 @@ jobs:
       - name: Test publication trust engines
         run: |
           deno test supabase/functions/_shared/isbn_test.ts
+          deno test supabase/functions/_shared/speech-lifecycle_test.ts
           deno test supabase/functions/_shared/scroll-identity_test.ts
           deno test supabase/functions/_shared/onix_test.ts
           deno test supabase/functions/_shared/structuralConsistency_test.ts
