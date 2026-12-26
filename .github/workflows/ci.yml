@@ -272,6 +272,7 @@ jobs:
           deno test supabase/functions/_shared/isbn_test.ts
           deno test supabase/functions/_shared/scroll-identity_test.ts
           deno test supabase/functions/_shared/onix_test.ts
+          deno test supabase/functions/_shared/edu-audio_test.ts
           deno test supabase/functions/_shared/structuralConsistency_test.ts
           deno test supabase/functions/_shared/assetRights_test.ts
           deno test supabase/functions/_shared/productionArtifactAudit_test.ts

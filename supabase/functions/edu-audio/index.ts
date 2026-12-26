@@ -1,0 +1,111 @@
+/**
+ * edu-audio: educational audio for textbooks (e.g. Complete German Mastery).
+ *
+ * Default is a DRY RUN: it parses the script, builds the provider requests for
+ * the normal and the separately generated slow version, estimates the cost and
+ * returns them. It makes no provider call.
+ *
+ * A paid call happens only if ALL of these hold (fail closed otherwise):
+ *   - the caller is an admin (has_role 'admin');
+ *   - EDU_AUDIO_PAID_CALLS === "enabled" in the function's environment;
+ *   - the request has dryRun: false;
+ *   - an approved budget row exists (edu_audio_budgets) with a named approver,
+ *     and estimate + already spent stays within its hard limit;
+ *   - a rights record for the provider plan confirms commercial use;
+ *   - a verified rate exists for the model (edu_audio_rates).
+ * Provider keys come only from the function environment, never from the request.
+ * Existing functions (text-to-speech, elevenlabs-tts, voice-tts) are unchanged.
+ */
+import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
+import {
+  assertMayGenerate, buildRequests, disclosure, estimateCost, GateError, nextVersion, parseDialogue,
+  type PronunciationRule, type RateCard, type RightsMetadata, sha256Hex, type Speed, storagePath, type VoiceMap,
+} from "../_shared/edu-audio.ts";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
+
+serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  const url = Deno.env.get("SUPABASE_URL"), key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) return json({ error: "config" }, 500);
+  const sb = createClient(url, key, { auth: { persistSession: false } });
+  const auth = req.headers.get("Authorization");
+  if (!auth?.startsWith("Bearer ")) return json({ error: "auth_required" }, 401);
+  const { data: u } = await sb.auth.getUser(auth.slice(7));
+  if (!u?.user) return json({ error: "auth_required" }, 401);
+  const { data: isAdmin } = await sb.rpc("has_role", { _user_id: u.user.id, _role: "admin" });
+  if (!isAdmin) return json({ error: "forbidden" }, 403);
+
+  let p: {
+    bookId: string; trackId: string; script: string; lang: string; voices: VoiceMap; modelKey: string;
+    pronunciation?: PronunciationRule[]; speeds?: Speed[]; dryRun?: boolean; budgetId?: string; voiceName?: string;
+  };
+  try { p = await req.json(); } catch { return json({ error: "bad_json" }, 400); }
+  const today = new Date().toISOString().slice(0, 10);
+  const speeds: Speed[] = p.speeds?.length ? p.speeds : ["normal", "slow"];
+  try {
+    const segments = parseDialogue(p.script, p.lang);
+    const textSha256 = await sha256Hex(p.script);
+    const { data: rateRows } = await sb.from("edu_audio_rates").select("model_key, eur_per_million_chars, source, checked_on");
+    const rates: RateCard = Object.fromEntries((rateRows ?? []).map((r) => [r.model_key, { eurPerMillionChars: Number(r.eur_per_million_chars), source: r.source, checkedOn: r.checked_on }]));
+    const plan = speeds.map((speed) => {
+      const reqs = buildRequests(segments, p.voices, p.modelKey, speed, p.pronunciation ?? [], today);
+      let estimateEur: number | null = null, estimateError: string | null = null;
+      try { estimateEur = estimateCost(reqs, p.modelKey, rates); } catch (e) { estimateError = (e as Error).message; }
+      return { speed, reqs, estimateEur, estimateError };
+    });
+    const dryRun = p.dryRun !== false;
+    const totalEstimate = plan.every((x) => x.estimateEur !== null) ? plan.reduce((n, x) => n + (x.estimateEur ?? 0), 0) : NaN;
+    const provider = p.voices[segments[0].speaker]?.provider;
+    const { data: rightsRow } = await sb.from("edu_audio_rights").select("*").eq("provider", provider).eq("active", true).maybeSingle();
+    const rights: RightsMetadata = {
+      provider, plan: rightsRow?.plan ?? null, commercialUseConfirmed: !!rightsRow?.commercial_use_confirmed,
+      termsUrl: rightsRow?.terms_url ?? null, termsCheckedOn: rightsRow?.terms_checked_on ?? null, checkedBy: rightsRow?.checked_by ?? null,
+    };
+    const { data: budget } = p.budgetId ? await sb.from("edu_audio_budgets").select("*").eq("id", p.budgetId).maybeSingle() : { data: null };
+    try {
+      assertMayGenerate({
+        paidCallsEnabled: Deno.env.get("EDU_AUDIO_PAID_CALLS") === "enabled", dryRun,
+        budget: { approvedBy: budget?.approved_by ?? null, limitEur: Number(budget?.limit_eur ?? 0), spentEur: Number(budget?.spent_eur ?? 0) },
+        estimateEur: totalEstimate, rights,
+      });
+    } catch (e) {
+      if (e instanceof GateError) return json({ dryRun: true, blockedBy: e.code, reason: e.message, textSha256, plan: plan.map(({ speed, reqs, estimateEur, estimateError }) => ({ speed, requests: reqs, estimateEur, estimateError })) });
+      throw e;
+    }
+    // ---- paid path (reached only after every gate) ----
+    const results = [];
+    for (const x of plan) {
+      const parts: Uint8Array[] = [];
+      for (const r of x.reqs) {
+        const res = r.provider === "openai"
+          ? await fetch("https://api.openai.com" + r.endpoint, { method: "POST", headers: { Authorization: `Bearer ${Deno.env.get("OPENAI_API_KEY")}`, "Content-Type": "application/json" }, body: JSON.stringify(r.body) })
+          : await fetch("https://api.elevenlabs.io" + r.endpoint, { method: "POST", headers: { "xi-api-key": Deno.env.get("ELEVENLABS_API_KEY") ?? "", "Content-Type": "application/json", Accept: "audio/mpeg" }, body: JSON.stringify(r.body) });
+        if (!res.ok) throw new Error(`provider ${r.provider} ${res.status}`);
+        parts.push(new Uint8Array(await res.arrayBuffer()));
+      }
+      const audio = new Uint8Array(parts.reduce((n, a) => n + a.length, 0));
+      let o = 0; for (const a of parts) { audio.set(a, o); o += a.length; }
+      const { data: prev } = await sb.from("edu_audio_tracks").select("*").eq("book_id", p.bookId).eq("track_id", p.trackId).eq("speed", x.speed).order("version", { ascending: false }).limit(1).maybeSingle();
+      const v = nextVersion(prev ? { bookId: prev.book_id, trackId: prev.track_id, speed: prev.speed, version: prev.version, textSha256: prev.text_sha256, audioSha256: prev.audio_sha256, state: prev.state, reviewer: prev.reviewer, reviewedAt: prev.reviewed_at, note: prev.note } : null, { bookId: p.bookId, trackId: p.trackId, speed: x.speed, textSha256 });
+      const audioSha256 = await sha256Hex(audio);
+      const path = storagePath(v);
+      const up = await sb.storage.from("edu-audio").upload(path, audio, { contentType: "audio/mpeg", upsert: false });
+      if (up.error) throw up.error;
+      await sb.from("edu_audio_tracks").upsert({ book_id: v.bookId, track_id: v.trackId, speed: v.speed, version: v.version, text_sha256: v.textSha256, audio_sha256: audioSha256, state: "generated", storage_path: path, model_key: p.modelKey, disclosure: disclosure(provider, p.voiceName ?? "unknown"), rights_id: rightsRow.id, created_by: u.user.id });
+      await sb.rpc("edu_audio_record_spend", { _budget_id: p.budgetId, _amount_eur: x.estimateEur, _note: `${p.bookId} ${p.trackId} ${x.speed} v${v.version}` });
+      results.push({ speed: x.speed, version: v.version, path, audioSha256, state: "generated" });
+    }
+    return json({ dryRun: false, results });
+  } catch (e) {
+    if (e instanceof GateError) return json({ error: e.code, reason: e.message }, 422);
+    console.error("[edu-audio]", e);
+    return json({ error: "internal" }, 500);
+  }
+});
