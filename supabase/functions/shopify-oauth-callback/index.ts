@@ -4,7 +4,7 @@
 // Enterprise hardening: connection lifecycle events are audit-logged so SecOps
 // can investigate failed/abused callbacks (e.g. HMAC mismatches, replayed
 // states) without needing edge-function log access.
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.116.0";
 import { encryptToken } from "../_shared/crypto-tokens.ts";
 import { logPublishEvent } from "../_shared/publishing-audit.ts";
 import { fetchWithRetry } from "../_shared/upstream-retry.ts";

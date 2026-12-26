@@ -1,4 +1,4 @@
-import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.116.0';
 import { COMPLETION_THRESHOLDS, CONTRACT_VERSIONS } from '../_shared/contract-canonical.ts';
 
 const corsHeaders = {

@@ -28,6 +28,6 @@ jobs:
         with:
           deno-version: 2.9.6
       - name: Type-check strict ScrollLibrary Press certification policy
-        run: deno check supabase/functions/_shared/press-certification.ts
+        run: deno check --config supabase/functions/deno.json supabase/functions/_shared/press-certification.ts
       - name: Test Draft, Verified and Press Certified boundaries
-        run: deno test supabase/functions/_shared/press-certification_test.ts
+        run: deno test --config supabase/functions/deno.json supabase/functions/_shared/press-certification_test.ts

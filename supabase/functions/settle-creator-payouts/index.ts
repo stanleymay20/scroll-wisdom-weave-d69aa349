@@ -6,7 +6,7 @@
 // and Stripe idempotency key if the prior response was interrupted after money
 // moved but before the database acknowledged it.
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import Stripe from "https://esm.sh/stripe@18.5.0";
+import Stripe from "npm:stripe@18.5.0";
 import {
   json, badRequest, forbidden, serverError,
   requireUser, validateBody, z, serviceClient,

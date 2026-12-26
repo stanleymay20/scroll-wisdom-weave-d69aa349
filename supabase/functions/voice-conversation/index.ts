@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { guardModel } from "../_shared/speech-lifecycle.ts";
 import { encode as base64Encode } from "https://deno.land/std@0.168.0/encoding/base64.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.116.0";
 import {
   estimateConversationSeconds,
   releaseInteractiveVoiceSeconds,
@@ -226,7 +227,7 @@ serve(async (req) => {
       if (!voiceLimitReached) {
         const ttsInput = textResponse.slice(0, 1_200);
 
-        if (OPENAI_API_KEY) {
+        if (OPENAI_API_KEY && guardModel("tts-1")) {
           try {
             const response = await fetch("https://api.openai.com/v1/audio/speech", {
               method: "POST",

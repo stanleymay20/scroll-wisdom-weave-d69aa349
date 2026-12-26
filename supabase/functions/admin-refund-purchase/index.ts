@@ -6,7 +6,7 @@
 // - Stripe refund ID is the append-only ledger event identity;
 // - retrying the same request can never create a second refund or ledger reversal.
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import Stripe from "https://esm.sh/stripe@18.5.0";
+import Stripe from "npm:stripe@18.5.0";
 import {
   json, badRequest, forbidden, serverError,
   requireUser, validateBody, z, serviceClient,
