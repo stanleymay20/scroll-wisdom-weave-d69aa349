@@ -1,0 +1,42 @@
+name: Staging lifecycle drill (scrolllibrary-staging only)
+# Applies the full migration history to the EMPTY staging project acpzxprbwwgudpiaoglp, in order, with psql.
+# Refuses to run against any other database. Never touches production (lrricdforqfkaaciammv).
+on:
+  pull_request:
+    paths: ['.github/workflows/staging-lifecycle-drill.yml']
+permissions:
+  contents: read
+jobs:
+  drill-schema:
+    if: github.head_ref == 'ci/staging-lifecycle-drill'
+    runs-on: ubuntu-latest
+    env:
+      STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse unless the secret is the staging project
+        run: |
+          set -euo pipefail
+          if [ -z "${STAGING_DB_URL}" ]; then echo "::error::STAGING_DB_URL is not set; nothing done."; exit 1; fi
+          case "$STAGING_DB_URL" in *lrricdforqfkaaciammv*) echo "::error::secret points at PRODUCTION; refusing."; exit 1;; esac
+          case "$STAGING_DB_URL" in *acpzxprbwwgudpiaoglp*) echo "staging reference confirmed";; *) echo "::error::secret is not scrolllibrary-staging; refusing."; exit 1;; esac
+      - name: Install psql
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client >/dev/null
+      - name: Refuse unless the staging database is empty
+        run: |
+          set -euo pipefail
+          n=$(psql "$STAGING_DB_URL" -tAc "select count(*) from pg_tables where schemaname='public'")
+          echo "public tables before: $n"
+          if [ "$n" != "0" ]; then echo "::error::staging public schema is not empty ($n tables); clear it first. Nothing applied."; exit 1; fi
+      - name: Apply every migration in order (stop at the first error)
+        run: |
+          set -euo pipefail
+          i=0
+          for f in $(ls supabase/migrations/*.sql | sort); do
+            i=$((i+1)); echo "::group::$i $(basename "$f")"
+            psql "$STAGING_DB_URL" -v ON_ERROR_STOP=1 -q -1 -f "$f"
+            echo "::endgroup::"
+          done
+          echo "applied $i migrations"
+          psql "$STAGING_DB_URL" -tAc "select count(*) from pg_tables where schemaname='public'" | sed 's/^/public tables after: /'
+          psql "$STAGING_DB_URL" -tAc "select jobname || ' ' || schedule from cron.job order by 1" | sed 's/^/cron job: /'
