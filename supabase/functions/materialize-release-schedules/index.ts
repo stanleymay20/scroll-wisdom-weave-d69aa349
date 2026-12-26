@@ -2,7 +2,7 @@
 // Finds release_schedule_items whose release_at has passed, marks them released,
 // and broadcasts a followed_author_release notification to the author's followers
 // (deduped at the DB level by uniq_creator_notifications_follow_release).
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.116.0";
 import { authorizeCronRequest } from "../_shared/cron-auth.ts";
 
 const cors = {

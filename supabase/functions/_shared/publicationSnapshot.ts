@@ -8,7 +8,7 @@
 // TODO(phase2): citation freezing, asset provenance manifest, plugin
 // export provider registry, asymmetric publication signatures.
 
-import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { SupabaseClient } from "npm:@supabase/supabase-js@2.45.0";
 
 export interface PublicationSnapshotAuthor {
   user_id: string | null;

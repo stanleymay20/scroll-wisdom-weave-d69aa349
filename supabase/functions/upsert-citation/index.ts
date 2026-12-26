@@ -1,6 +1,6 @@
 // upsert-citation — author-scoped write for a single book_citations row.
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { z } from "https://esm.sh/zod@3.23.8";
+import { createClient } from "npm:@supabase/supabase-js@2.45.0";
+import { z } from "npm:zod@3.23.8";
 import { corsHeaders, preflight, json, badRequest, unauthorized, forbidden, requireUser, serverError } from "../_shared/http.ts";
 
 const AuthorSchema = z.object({

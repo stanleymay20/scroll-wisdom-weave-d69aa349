@@ -10,7 +10,7 @@
 //   * Token decrypt failure is non-fatal — the row is deleted either way so we
 //     don't strand the user behind a broken connection.
 //   * Correlation IDs in response + audit row.
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.116.0";
 import { decryptToken } from "../_shared/crypto-tokens.ts";
 import { logPublishEvent } from "../_shared/publishing-audit.ts";
 import { fetchWithRetry } from "../_shared/upstream-retry.ts";

@@ -6,7 +6,7 @@
 // Enterprise hardening: every connection lifecycle event is recorded in
 // publishing_audit_log so operators can reconstruct who connected when, and
 // debug failed token exchanges without spelunking edge function logs.
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.116.0";
 import { encryptToken } from "../_shared/crypto-tokens.ts";
 import { logPublishEvent } from "../_shared/publishing-audit.ts";
 import { fetchWithRetry } from "../_shared/upstream-retry.ts";

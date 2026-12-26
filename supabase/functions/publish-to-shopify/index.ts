@@ -15,7 +15,7 @@
 // that requires the Digital Downloads app or a 3rd-party fulfillment app. We
 // create the product end-to-end and surface a bundle_hint URL so the creator
 // can attach the export ZIP in the Shopify admin.
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.116.0";
 import { decryptToken } from "../_shared/crypto-tokens.ts";
 import { logPublishEvent } from "../_shared/publishing-audit.ts";
 import { requireCreatorCapability, snapshotEntitlement } from "../_shared/entitlements.ts";

@@ -1,6 +1,6 @@
 // get-entitlements — returns the caller's creator entitlements (free defaults
 // if no row). Lightweight read used by the client to gate UI.
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.116.0";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
