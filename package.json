@@ -5,6 +5,7 @@
   "type": "module",
   "packageManager": "bun@1.2.23",
   "overrides": {
+    "image-size": ">=2.0.3 <3",
     "@xmldom/xmldom": "0.8.15",
     "lodash-es": ">4.17.23 <5",
     "underscore": ">1.13.7 <2",
