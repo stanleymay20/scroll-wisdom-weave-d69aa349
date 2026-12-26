@@ -50,7 +50,7 @@ jobs:
       - name: Generate exact ScrollLibrary EPUB renderer fixtures
         run: |
           rm -rf .tmp/epubcheck
-          deno run --allow-env --allow-net --allow-read --allow-write \
+          deno run --config supabase/functions/deno.json --allow-env --allow-net --allow-read --allow-write \
             scripts/generate-epubcheck-fixtures.ts .tmp/epubcheck
 
       - name: Install checksum-pinned official EPUBCheck
