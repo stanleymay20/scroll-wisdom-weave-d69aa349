@@ -8,6 +8,7 @@ import { synthesizeNarration, realtimeConnector, type NarrationResult } from "..
 import { mintClientSecret, socketFactory } from "../_shared/speech/realtime.ts";
 import { reserveSpend, settleSpend } from "../_shared/speech/spend.ts";
 import { bookReadableByCaller, cachedNarrationBytes, supabaseCacheStore } from "../_shared/speech/cache.ts";
+import { enforceDurableRateLimit } from "../_shared/http.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -61,6 +62,10 @@ serve(async (req) => {
     }
 
     console.log(`[TTS] Authenticated user: ${userId.slice(0, 8)}...`);
+
+    // v0.9 (A4): durable fair-use limit per user, shared by all edge instances (abuse prevention, not billing).
+    const limited = await enforceDurableRateLimit(supabase, { name: "text-to-speech", key: userId, limit: 120, windowSec: 60 });
+    if (limited) return new Response(limited.body, { status: limited.status, headers: { ...corsHeaders, ...Object.fromEntries(limited.headers) } });
 
     // Parse and clean text before quota reservation so the exact charge is known
     // before any paid provider call is attempted.
@@ -269,6 +274,10 @@ serve(async (req) => {
               return { audio: g.audio, contentType: g.contentType, audioSha256: await hex(g.audio) };
             }, hex);
           cacheHit = c.hit;
+          if (cacheHit) {
+            // v0.9 author policy (A4): replaying cached narration consumes no generation credits.
+            await refundReservation?.();
+          }
           r = held.routed ?? { ok: true, audio: c.audio, contentType: c.contentType, provider: "cache", model: "cache", transcript: null, warnings: [] };
         } catch {
           // a cache problem never blocks narration; a provider failure is reported once, not retried here
@@ -279,9 +288,16 @@ serve(async (req) => {
       }
       if (r.warnings.length) console.warn("[TTS] router warnings:", r.warnings.join("; "));
       if (!r.ok) return await degrade(r.reason === "all_providers_failed" ? "PROVIDER_UNAVAILABLE" : "NO_USABLE_PROVIDER");
+      // v0.9 (A4): separate metrics for generation, cached playback and storage (append-only; never blocks playback)
+      const ev = cacheHit
+        ? [{ user_id: userId, kind: "playback_cached", provider: "cache", model: "", scope: contentVersion ? `book:${body.bookId}` : null, units: cleanedText.length, unit: "characters", credits_charged: false }]
+        : [{ user_id: userId, kind: "generation", provider: r.provider, model: r.model, scope: contentVersion ? `book:${body.bookId}` : null, units: cleanedText.length, unit: "characters", credits_charged: true },
+           ...(contentVersion ? [{ user_id: userId, kind: "storage_write", provider: "supabase", model: "", scope: `book:${body.bookId}`, units: r.audio.length, unit: "bytes", credits_charged: false }] : [])];
+      const evr = await supabase.from("speech_usage_events").insert(ev);
+      if (evr.error) console.warn("[TTS] usage event not recorded", evr.error.message);
       return new Response(
         JSON.stringify({
-          success: true, audioContent: base64Encode(r.audio), contentType: r.contentType, voice: selectedVoice, method: cacheHit ? "cache" : r.provider, cached: cacheHit,
+          success: true, audioContent: base64Encode(r.audio), contentType: r.contentType, voice: selectedVoice, method: cacheHit ? "cache" : r.provider, cached: cacheHit, creditsCharged: !cacheHit,
           charCount: cleanedText.length, minutesUsed: estimatedMinutes, totalMinutesUsed: reservation.used / 60,
           remainingMinutes: reservation.remaining / 60, audioCreditsUsed: reservation.used / 60,
           audioCreditsRemaining: reservation.remaining < 0 ? -1 : reservation.remaining / 60,

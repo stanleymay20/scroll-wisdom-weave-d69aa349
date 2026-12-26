@@ -7,7 +7,7 @@
  * Reads use the admin RLS policies; every write goes through the edu-audio Edge Function (src/lib/audioStudio.ts).
  * Nothing here is approved automatically: approval needs evidence, a pronunciation review and a second admin.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { supabase } from "@/integrations/supabase/client";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -37,9 +37,40 @@ async function load(table: string, build?: (q: any) => any): Promise<Row[]> { //
 function useRows(table: string, build?: (q: any) => any, deps: unknown[] = []) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const [rows, setRows] = useState<Row[]>([]);
   const [err, setErr] = useState<string | null>(null);
-  const reload = useCallback(() => { load(table, build).then((r) => { setRows(r); setErr(null); }).catch((e) => setErr(String(e.message ?? e))); }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  const [loading, setLoading] = useState(true);
+  const reload = useCallback(() => {
+    setLoading(true);
+    load(table, build).then((r) => { setRows(r); setErr(null); }).catch((e) => setErr(String(e.message ?? e))).finally(() => setLoading(false));
+  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { reload(); }, [reload]);
-  return { rows, err, reload };
+  return { table, rows, err, loading, reload };
+}
+type RowSet = ReturnType<typeof useRows>;
+/** v0.9: one place per tab that says when data is loading, which load failed and why, and offers a retry. */
+function LoadState({ sets }: { sets: RowSet[] }) {
+  const failed = sets.filter((x) => x.err);
+  const busy = sets.some((x) => x.loading);
+  if (!busy && !failed.length) return null;
+  return (
+    <div className="space-y-2" aria-live="polite">
+      {busy && <p role="status" aria-busy="true" className="text-sm text-muted-foreground">Loading…</p>}
+      {failed.length > 0 && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 p-2 text-sm text-destructive">
+          <span>Could not load {failed.map((x) => x.table.replace("edu_audio_", "")).join(", ")}: {failed[0].err}</span>
+          <Button size="sm" variant="outline" onClick={() => failed.forEach((x) => x.reload())}><RefreshCw className="mr-1 h-4 w-4" />Retry</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+/** v0.9: a button for actions that call the server. It is disabled while its request runs, so a second click sends nothing. */
+function AsyncButton({ onClick, disabled, children, ...rest }: Omit<ComponentProps<typeof Button>, "onClick"> & { onClick: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button {...rest} disabled={disabled || busy} aria-busy={busy || undefined} onClick={async () => { if (busy) return; setBusy(true); try { await onClick(); } finally { setBusy(false); } }}>
+      {children}
+    </Button>
+  );
 }
 async function act(label: string, fn: () => Promise<unknown>, after?: () => void) {
   try { await fn(); toast({ title: label }); after?.(); }
@@ -56,15 +87,16 @@ function BooksTab({ book, setBook }: { book: string; setBook: (b: string) => voi
   const [sc, setSc] = useState({ trackId: "", title: "", chapterId: "", purpose: "practice", repetitionPolicy: "single_instance_learner_replay", script: "", sourceRef: "" });
   const [ch, setCh] = useState({ name: "", provider: "elevenlabs", voiceId: "", voiceLabel: "", description: "" });
   return (
+    <div className="space-y-3">
+    <LoadState sets={[books, tracks, chars]} />
     <div className="grid gap-4 lg:grid-cols-2">
       <Card>
         <CardHeader><CardTitle className="text-base">Books</CardTitle></CardHeader>
         <CardContent className="space-y-3">
-          {books.err && <p className="text-sm text-destructive">{books.err}</p>}
           <div className="flex flex-wrap gap-2">
             {books.rows.map((b) => (
               <Button key={b.book_id} size="sm" variant={b.book_id === book ? "default" : "outline"} onClick={() => setBook(b.book_id)}>
-                {b.title} <span className="ml-1 text-xs opacity-70">{b.language}</span>
+                {b.title} <span className="ml-1 text-xs">{b.language}</span>
               </Button>
             ))}
           </div>
@@ -73,7 +105,7 @@ function BooksTab({ book, setBook }: { book: string; setBook: (b: string) => voi
             <Input aria-label="Title" placeholder="Title" value={nb.title} onChange={(e) => setNb({ ...nb, title: e.target.value })} />
             <Input aria-label="Language" placeholder="de" value={nb.language} onChange={(e) => setNb({ ...nb, language: e.target.value })} />
           </div>
-          <Button size="sm" onClick={() => act("Book saved", () => studio("upsert_book", nb), books.reload)}>Save book</Button>
+          <AsyncButton size="sm" onClick={() => act("Book saved", () => studio("upsert_book", nb), books.reload)}>Save book</AsyncButton>
         </CardContent>
       </Card>
       <Card>
@@ -91,7 +123,7 @@ function BooksTab({ book, setBook }: { book: string; setBook: (b: string) => voi
             <Input aria-label="Voice id" placeholder="Voice id" value={ch.voiceId} onChange={(e) => setCh({ ...ch, voiceId: e.target.value })} />
             <Input aria-label="Voice label" placeholder="Voice label" value={ch.voiceLabel} onChange={(e) => setCh({ ...ch, voiceLabel: e.target.value })} />
           </div>
-          <Button size="sm" disabled={!book} onClick={() => act("Character saved", () => studio("upsert_character", { bookId: book, ...ch }), chars.reload)}>Save character</Button>
+          <AsyncButton size="sm" disabled={!book} onClick={() => act("Character saved", () => studio("upsert_character", { bookId: book, ...ch }), chars.reload)}>Save character</AsyncButton>
         </CardContent>
       </Card>
       <Card className="lg:col-span-2">
@@ -121,9 +153,10 @@ function BooksTab({ book, setBook }: { book: string; setBook: (b: string) => voi
           </div>
           <Textarea aria-label="Script" rows={6} placeholder={"| **Lukas:** Am Freitag, dem 3. Oktober, habe ich Geburtstag."} value={sc.script} onChange={(e) => setSc({ ...sc, script: e.target.value })} />
           <p className="text-xs text-muted-foreground">Each recording holds one instance of every line. Repetition is set by the policy above, not recorded into the file.</p>
-          <Button size="sm" disabled={!book} onClick={() => act("Script imported", async () => { const r = await studio<{ version?: number; unchanged?: boolean }>("import_script", { bookId: book, ...sc }); toast({ title: r.unchanged ? `Unchanged (version ${r.version})` : `Script version ${r.version}` }); }, tracks.reload)}>Import script version</Button>
+          <AsyncButton size="sm" disabled={!book} onClick={() => act("Script imported", async () => { const r = await studio<{ version?: number; unchanged?: boolean }>("import_script", { bookId: book, ...sc }); toast({ title: r.unchanged ? `Unchanged (version ${r.version})` : `Script version ${r.version}` }); }, tracks.reload)}>Import script version</AsyncButton>
         </CardContent>
       </Card>
+    </div>
     </div>
   );
 }
@@ -143,6 +176,8 @@ function QueueTab({ book }: { book: string }) {
     setPlan(await studio("generate", { bookId: book, trackId: f.trackId, script: data.script, lang: b?.language ?? "de", voices, modelKey: f.modelKey, speeds, dryRun: true, budgetId: f.budgetId || undefined }));
   };
   return (
+    <div className="space-y-3">
+    <LoadState sets={[jobs, chars]} />
     <div className="space-y-4">
       <Card>
         <CardHeader><CardTitle className="text-base">Queue a recording</CardTitle></CardHeader>
@@ -155,9 +190,9 @@ function QueueTab({ book }: { book: string }) {
           </div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.slow} onChange={(e) => setF({ ...f, slow: e.target.checked })} /> Also generate a separate slow recording</label>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" disabled={!book || !f.trackId} onClick={() => act("Estimate ready", estimate)}>Estimate cost (no charge)</Button>
-            <Button size="sm" disabled={!book || !f.trackId} onClick={() => act("Job queued", () => studio("enqueue", { bookId: book, trackId: f.trackId, scriptVersion: Number(f.scriptVersion), speeds, modelKey: f.modelKey, voices, budgetId: f.budgetId || null, estimateEur: plan ? (plan.plan as Row[]).reduce((n, x) => n + (x.estimateEur ?? 0), 0) : null }), jobs.reload)}>Queue</Button>
-            <Button size="sm" variant="secondary" onClick={() => act("Queue runner finished", () => studio("run_next", {}), jobs.reload)}>Run next job</Button>
+            <AsyncButton size="sm" variant="outline" disabled={!book || !f.trackId} onClick={() => act("Estimate ready", estimate)}>Estimate cost (no charge)</AsyncButton>
+            <AsyncButton size="sm" disabled={!book || !f.trackId} onClick={() => act("Job queued", () => studio("enqueue", { bookId: book, trackId: f.trackId, scriptVersion: Number(f.scriptVersion), speeds, modelKey: f.modelKey, voices, budgetId: f.budgetId || null, estimateEur: plan ? (plan.plan as Row[]).reduce((n, x) => n + (x.estimateEur ?? 0), 0) : null }), jobs.reload)}>Queue</AsyncButton>
+            <AsyncButton size="sm" variant="secondary" onClick={() => act("Queue runner finished", () => studio("run_next", {}), jobs.reload)}>Run next job</AsyncButton>
           </div>
           {plan && (
             <div className="rounded-md border p-3 text-sm">
@@ -179,12 +214,13 @@ function QueueTab({ book }: { book: string }) {
                 <TableCell><Badge variant={j.status === "done" ? "default" : j.status === "uncertain" || j.status === "failed" ? "destructive" : "secondary"}>{j.status}</Badge></TableCell>
                 <TableCell>{j.progress}%</TableCell><TableCell>{j.estimate_eur != null ? `€${Number(j.estimate_eur).toFixed(4)}` : "—"}</TableCell>
                 <TableCell className="max-w-xs truncate text-xs">{j.status === "uncertain" ? "Billing uncertain: reconcile with the provider dashboard before any retry." : j.error}</TableCell>
-                <TableCell>{j.status === "queued" && <Button size="sm" variant="ghost" onClick={() => act("Job cancelled", () => studio("cancel_job", { jobId: j.id }), jobs.reload)}>Cancel</Button>}</TableCell>
+                <TableCell>{j.status === "queued" && <AsyncButton size="sm" variant="ghost" onClick={() => act("Job cancelled", () => studio("cancel_job", { jobId: j.id }), jobs.reload)}>Cancel</AsyncButton>}</TableCell>
               </TableRow>))}
             </TableBody>
           </Table>
         </CardContent>
       </Card>
+    </div>
     </div>
   );
 }
@@ -236,6 +272,8 @@ function ReviewTab({ book }: { book: string }) {
   const key = sel ? { bookId: sel.book_id, trackId: sel.track_id, speed: sel.speed, version: sel.version } : {};
   const refresh = () => { takes.reload(); if (sel) void open(sel); };
   return (
+    <div className="space-y-3">
+    <LoadState sets={[takes]} />
     <div className="grid gap-4 lg:grid-cols-3">
       <Card>
         <CardHeader><CardTitle className="text-base">Takes</CardTitle></CardHeader>
@@ -276,7 +314,7 @@ function ReviewTab({ book }: { book: string }) {
                   <Label>Record verification from an independent recogniser run</Label>
                   <Textarea aria-label="ASR transcript" rows={3} value={asr.transcript} onChange={(e) => setAsr({ ...asr, transcript: e.target.value })} />
                   <Input aria-label="ASR model" placeholder="Recogniser model (e.g. whisper-small int8)" value={asr.model} onChange={(e) => setAsr({ ...asr, model: e.target.value })} />
-                  <Button size="sm" onClick={() => act("Verification recorded", () => studio("record_verification", { ...key, script, providerTranscript: null, asrTranscript: asr.transcript, asrModel: asr.model }), refresh)}>Record verification</Button>
+                  <AsyncButton size="sm" onClick={() => act("Verification recorded", () => studio("record_verification", { ...key, script, providerTranscript: null, asrTranscript: asr.transcript, asrModel: asr.model }), refresh)}>Record verification</AsyncButton>
                 </div>
               )}
               {ver && (ver.discrepancies as Row[]).length > 0 && (
@@ -288,8 +326,8 @@ function ReviewTab({ book }: { book: string }) {
                       <div key={d.index} className="flex flex-wrap items-center gap-2 text-sm">
                         <span className="font-mono">#{d.index} {d.source}: “{d.expected ?? ""}” → “{d.heard ?? ""}”</span>
                         {done ? <Badge variant={done.decision === "recogniser_error" ? "secondary" : "destructive"}>{done.decision}</Badge> : <>
-                          <Button size="sm" variant="outline" onClick={() => act("Adjudicated", () => studio("adjudicate", { verificationId: ver.id, index: d.index, decision: "recogniser_error", note: note || "Listened: speech matches the script" }), refresh)}>Recogniser error</Button>
-                          <Button size="sm" variant="destructive" onClick={() => act("Adjudicated", () => studio("adjudicate", { verificationId: ver.id, index: d.index, decision: "genuine_error", note: note || "Listened: speech differs from the script" }), refresh)}>Genuine error</Button>
+                          <AsyncButton size="sm" variant="outline" onClick={() => act("Adjudicated", () => studio("adjudicate", { verificationId: ver.id, index: d.index, decision: "recogniser_error", note: note || "Listened: speech matches the script" }), refresh)}>Recogniser error</AsyncButton>
+                          <AsyncButton size="sm" variant="destructive" onClick={() => act("Adjudicated", () => studio("adjudicate", { verificationId: ver.id, index: d.index, decision: "genuine_error", note: note || "Listened: speech differs from the script" }), refresh)}>Genuine error</AsyncButton>
                         </>}
                       </div>
                     );
@@ -298,11 +336,11 @@ function ReviewTab({ book }: { book: string }) {
               )}
               <Textarea aria-label="Review note" rows={2} placeholder="Pronunciation and linguistic notes (umlauts, vowel length, stress, ich-/ach-Laut, numbers, endings, speaker continuity)" value={note} onChange={(e) => setNote(e.target.value)} />
               <div className="flex flex-wrap gap-2">
-                {sel.state === "generated" && <Button size="sm" onClick={() => act("Submitted for review", () => studio("submit_review", key), refresh)}><Send className="mr-1 h-4 w-4" />Submit for review</Button>}
-                {ver && <Button size="sm" variant="outline" onClick={() => act("Pronunciation pass recorded", () => studio("pronunciation", { verificationId: ver.id, verdict: "pass", notes: note }), refresh)}>Pronunciation: pass</Button>}
-                {ver && <Button size="sm" variant="outline" onClick={() => act("Pronunciation fail recorded", () => studio("pronunciation", { verificationId: ver.id, verdict: "fail", notes: note }), refresh)}>Pronunciation: fail</Button>}
-                {sel.state === "in_review" && ver && <Button size="sm" onClick={() => act("Approved", () => studio("approve", { ...key, verificationId: ver.id }), refresh)}><ShieldCheck className="mr-1 h-4 w-4" />Approve</Button>}
-                {(sel.state === "generated" || sel.state === "in_review") && <Button size="sm" variant="destructive" onClick={() => act("Rejected", () => studio("reject", { ...key, reason: note }), refresh)}>Reject (note is the reason)</Button>}
+                {sel.state === "generated" && <AsyncButton size="sm" onClick={() => act("Submitted for review", () => studio("submit_review", key), refresh)}><Send className="mr-1 h-4 w-4" />Submit for review</AsyncButton>}
+                {ver && <AsyncButton size="sm" variant="outline" onClick={() => act("Pronunciation pass recorded", () => studio("pronunciation", { verificationId: ver.id, verdict: "pass", notes: note }), refresh)}>Pronunciation: pass</AsyncButton>}
+                {ver && <AsyncButton size="sm" variant="outline" onClick={() => act("Pronunciation fail recorded", () => studio("pronunciation", { verificationId: ver.id, verdict: "fail", notes: note }), refresh)}>Pronunciation: fail</AsyncButton>}
+                {sel.state === "in_review" && ver && <AsyncButton size="sm" onClick={() => act("Approved", () => studio("approve", { ...key, verificationId: ver.id }), refresh)}><ShieldCheck className="mr-1 h-4 w-4" />Approve</AsyncButton>}
+                {(sel.state === "generated" || sel.state === "in_review") && <AsyncButton size="sm" variant="destructive" onClick={() => act("Rejected", () => studio("reject", { ...key, reason: note }), refresh)}>Reject (note is the reason)</AsyncButton>}
               </div>
               <p className="text-xs text-muted-foreground">Approval is refused unless every difference is adjudicated, pronunciation passed, a rights record exists and a different admin from the one who made the take approves it.</p>
             </CardContent>
@@ -321,10 +359,11 @@ function ReviewTab({ book }: { book: string }) {
             </div>
             <Input aria-label="Licence" placeholder="Licence (scope, media, territory)" value={up.licence} onChange={(e) => setUp({ ...up, licence: e.target.value })} />
             <Input aria-label="Audio file" type="file" accept="audio/mpeg,audio/wav,.mp3,.wav" onChange={(e) => setUp({ ...up, file: e.target.files?.[0] ?? null })} />
-            <Button size="sm" disabled={!sel || !up.file} onClick={() => act("Recording uploaded", async () => studio("upload_human", { bookId: book, trackId: sel!.track_id, speed: up.speed, scriptVersion: Number(up.scriptVersion), audioBase64: await fileToBase64(up.file!), rights: { performer: up.performer, rightsHolder: up.rightsHolder, licence: up.licence, consentReference: up.consentReference } }), takes.reload)}><Mic className="mr-1 h-4 w-4" />Upload as new version</Button>
+            <AsyncButton size="sm" disabled={!sel || !up.file} onClick={() => act("Recording uploaded", async () => studio("upload_human", { bookId: book, trackId: sel!.track_id, speed: up.speed, scriptVersion: Number(up.scriptVersion), audioBase64: await fileToBase64(up.file!), rights: { performer: up.performer, rightsHolder: up.rightsHolder, licence: up.licence, consentReference: up.consentReference } }), takes.reload)}><Mic className="mr-1 h-4 w-4" />Upload as new version</AsyncButton>
           </CardContent>
         </Card>
       </div>
+    </div>
     </div>
   );
 }
@@ -338,6 +377,8 @@ function PublishTab({ book }: { book: string }) {
   const [reason, setReason] = useState("");
   const reload = () => { approved.reload(); pubs.reload(); };
   return (
+    <div className="space-y-3">
+    <LoadState sets={[approved, pubs, meta]} />
     <div className="grid gap-4 lg:grid-cols-2">
       <Card>
         <CardHeader><CardTitle className="text-base">Approved, ready to publish</CardTitle></CardHeader>
@@ -345,7 +386,7 @@ function PublishTab({ book }: { book: string }) {
           {approved.rows.map((t) => (
             <div key={`${t.track_id}-${t.speed}-${t.version}`} className="flex items-center justify-between text-sm">
               <span className="font-mono">{t.track_id} · {t.speed} · v{t.version}</span>
-              <Button size="sm" onClick={() => act("Published", () => studio("publish", { bookId: book, trackId: t.track_id, speed: t.speed, version: t.version }), reload)}>Publish</Button>
+              <AsyncButton size="sm" onClick={() => act("Published", () => studio("publish", { bookId: book, trackId: t.track_id, speed: t.speed, version: t.version }), reload)}>Publish</AsyncButton>
             </div>
           ))}
         </CardContent>
@@ -364,13 +405,14 @@ function PublishTab({ book }: { book: string }) {
                   <div className="font-mono">{p.track_id} · {p.speed} · v{p.version}</div>
                   {link && <a className="break-all text-primary underline" href={link}>{link}</a>}
                   <div className="font-mono text-xs text-muted-foreground">sha256 {String(p.audio_sha256).slice(0, 16)}…</div>
-                  <Button size="sm" variant="outline" onClick={() => act("Withdrawn", () => studio("withdraw", { bookId: book, trackId: p.track_id, speed: p.speed, reason }), reload)}>Withdraw</Button>
+                  <AsyncButton size="sm" variant="outline" onClick={() => act("Withdrawn", () => studio("withdraw", { bookId: book, trackId: p.track_id, speed: p.speed, reason }), reload)}>Withdraw</AsyncButton>
                 </div>
               </div>
             );
           })}
         </CardContent>
       </Card>
+    </div>
     </div>
   );
 }
@@ -380,6 +422,8 @@ function ReportTab() {
   const report = useRows("edu_audio_report");
   const audit = useRows("edu_audio_audit", (q) => q.order("id", { ascending: false }).limit(200));
   return (
+    <div className="space-y-3">
+    <LoadState sets={[report, audit]} />
     <div className="space-y-4">
       <Card>
         <CardHeader><CardTitle className="text-base">Report</CardTitle></CardHeader>
@@ -400,6 +444,7 @@ function ReportTab() {
         </CardContent>
       </Card>
     </div>
+    </div>
   );
 }
 
@@ -410,7 +455,7 @@ export default function AdminAudioStudio() {
       <div className="flex items-center gap-2"><AudioLines className="h-6 w-6 text-primary" /><h1 className="text-2xl font-semibold">Audio Production Studio</h1>{book && <Badge variant="outline">{book}</Badge>}</div>
       <p className="text-sm text-muted-foreground">Educational recordings for every book and language. No recording is approved automatically.</p>
       <Tabs defaultValue="books">
-        <TabsList>
+        <TabsList className="h-auto flex-wrap justify-start">
           <TabsTrigger value="books"><BookOpen className="mr-1 h-4 w-4" />Books and scripts</TabsTrigger>
           <TabsTrigger value="queue" disabled={!book}>Generation</TabsTrigger>
           <TabsTrigger value="review" disabled={!book}><ListChecks className="mr-1 h-4 w-4" />Review</TabsTrigger>

@@ -8,6 +8,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { sha256Hex } from "../_shared/edu-audio.ts";
 import { AudioIntegrityError, sniff, validateAudio } from "../_shared/speech/audio.ts";
 import { checkSlug, checkTrackId, ID_RE, MAX_UPLOAD_BYTES, publicPath, REPETITION_POLICIES, stableSlug } from "../_shared/audio-studio.ts";
+import { enforceDurableRateLimit } from "../_shared/http.ts";
+
+/** v0.9: durable per-admin limits. Paid or heavy actions have a tighter bucket. */
+const HEAVY = new Set(["run_next", "publish", "upload_human"]);
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
@@ -28,6 +32,10 @@ const b64decode = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)
 
 // deno-lint-ignore no-explicit-any
 export async function studioAction(action: string, b: any, sb: SB, userId: string, auth: string, generate: Generate): Promise<Response> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const limited = await enforceDurableRateLimit(sb, HEAVY.has(action)
+    ? { name: "edu-audio-heavy", key: userId, limit: 30, windowSec: 3600 }
+    : { name: "edu-audio", key: userId, limit: 240, windowSec: 60 });
+  if (limited) return limited;
   switch (action) {
     case "upsert_book": {
       if (!ID_RE.test(b.bookId ?? "") || !str(b.title, 300) || !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(b.language ?? "")) return json({ error: "invalid_book" }, 422);
@@ -133,7 +141,20 @@ export async function studioAction(action: string, b: any, sb: SB, userId: strin
       };
       const [fn, args] = rpc[action];
       const { error } = await caller.rpc(fn, args);
-      return error ? json({ error: "refused", reason: String(error.message ?? "").replace(/^edu_audio: /, "") }, 409) : json({ ok: true });
+      if (error) return json({ error: "refused", reason: String(error.message ?? "").replace(/^edu_audio: /, "") }, 409);
+      if (action !== "withdraw") return json({ ok: true });
+      // v0.9 (A3): a withdrawal also removes the public copy, so the old public URL stops working. The approved
+      // original stays in the private bucket, and the publication record keeps path, checksum and reasons.
+      const { data: gone } = await sb.from("edu_audio_publications").select("id, public_path").eq("book_id", b.bookId).eq("track_id", b.trackId).eq("speed", b.speed).not("withdrawn_at", "is", null).is("public_copy_removed_at", null);
+      const failed: string[] = [];
+      for (const g of gone ?? []) {
+        const rm = await sb.storage.from("edu-audio-published").remove([g.public_path]);
+        if (rm.error) { failed.push(g.public_path); continue; }
+        await sb.from("edu_audio_publications").update({ public_copy_removed_at: new Date().toISOString() }).eq("id", g.id);
+      }
+      return failed.length
+        ? json({ ok: true, withdrawn: true, publicCopyRemoved: false, retry: failed, warning: "withdrawn, but the public copy could not be removed; run withdraw cleanup again" }, 202)
+        : json({ ok: true, withdrawn: true, publicCopyRemoved: true });
     }
     case "publish": {
       // Copies the approved file to the public bucket after re-checking its checksum. Playback of a published track
@@ -146,7 +167,7 @@ export async function studioAction(action: string, b: any, sb: SB, userId: strin
       if (await sha256Hex(bytes) !== t.audio_sha256) return json({ error: "checksum_mismatch", reason: "stored file differs from the approved audio" }, 409);
       const kind = sniff(bytes) === "wav" ? "wav" : "mp3";
       const path = publicPath(t.book_id, t.track_id, t.speed, t.version, kind);
-      const up = await sb.storage.from("edu-audio-published").upload(path, bytes, { contentType: kind === "wav" ? "audio/wav" : "audio/mpeg", upsert: false });
+      const up = await sb.storage.from("edu-audio-published").upload(path, bytes, { contentType: kind === "wav" ? "audio/wav" : "audio/mpeg", upsert: false, cacheControl: "60" }); // v0.9: short CDN cache so a withdrawal takes effect quickly
       if (up.error && !/exists/i.test(String(up.error.message))) return json({ error: "storage_failed" }, 502);
       const ins = await sb.from("edu_audio_publications").insert({ book_id: t.book_id, track_id: t.track_id, speed: t.speed, version: t.version, public_path: path, audio_sha256: t.audio_sha256, published_by: userId });
       if (ins.error) {
