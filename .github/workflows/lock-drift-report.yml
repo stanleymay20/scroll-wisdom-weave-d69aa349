@@ -1,0 +1,45 @@
+# TEMPORARY investigation workflow (not for merge). Reports which remote Edge Function imports no longer match
+# supabase/functions/deno.lock. It changes nothing in the repository: it prints the lock diff and uploads it.
+name: Lock drift report
+on:
+  pull_request:
+    paths: ['.github/workflows/lock-drift-report.yml']
+permissions:
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: 2.9.6
+      - name: Re-resolve without --frozen and show the lock diff
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd supabase/functions
+          cp deno.lock /tmp/deno.lock.before
+          mapfile -d '' entries < <(find . -type f -name '*.ts' -print0 | sort -z)
+          rm deno.lock
+          deno install --config deno.json --entrypoint --lockfile-only --frozen=false "${entries[@]}"
+          # compare only the integrity hashes of remote modules: same URL, different bytes
+          python3 - <<'PY'
+          import json
+          a=json.load(open('/tmp/deno.lock.before')).get('remote',{}); b=json.load(open('deno.lock')).get('remote',{})
+          changed=[k for k in a if k in b and a[k]!=b[k]]; gone=[k for k in a if k not in b]; new=[k for k in b if k not in a]
+          print('remote entries before',len(a),'after',len(b)); print('CHANGED HASH',len(changed)); [print('  ',k,a[k],'->',b[k]) for k in changed]
+          print('ONLY IN OLD LOCK',len(gone)); [print('  ',k) for k in gone[:40]]
+          print('ONLY IN NEW LOCK',len(new)); [print('  ',k) for k in new[:40]]
+          PY
+          diff -u /tmp/deno.lock.before deno.lock > /tmp/lock.diff || true
+          echo "changed lines: $(grep -c '^[-+] ' /tmp/lock.diff || true)"
+          cat /tmp/lock.diff
+          cp deno.lock /tmp/deno.lock.after
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lock-drift
+          path: |
+            /tmp/lock.diff
+            /tmp/deno.lock.after

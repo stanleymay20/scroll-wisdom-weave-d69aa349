@@ -1,0 +1,46 @@
+name: esm.sh provenance report (temporary, investigation only)
+on:
+  pull_request:
+    paths: ['.github/workflows/esm-provenance-report.yml']
+permissions:
+  contents: read
+jobs:
+  provenance:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch the four drifted modules, their headers and the npm sources they were built from
+        run: |
+          set -u
+          mkdir -p /tmp/p && cd /tmp/p
+          for spec in "@supabase/postgrest-js@1.21.3 postgrest-js" "@supabase/auth-js@2.71.1 auth-js" "async-function@1.0.0 async-function" "tslib@2.8.1 tslib"; do
+            set -- $spec; pkg=$1; name=$2; safe=$(echo "$pkg" | tr '/@' '__')
+            url="https://esm.sh/$pkg/denonext/$name.mjs"
+            echo "=== $url"
+            curl -sS -D "$safe.headers" -o "$safe.mjs" "$url"
+            echo "sha256 now: $(sha256sum "$safe.mjs" | cut -d' ' -f1)  bytes: $(wc -c < "$safe.mjs")"
+            grep -iE '^(x-esm|cache-control|last-modified|etag|age|cf-cache-status|server|x-typescript-types|content-type):' "$safe.headers" || true
+            echo "first lines:"; head -c 400 "$safe.mjs"; echo
+            # npm registry record: published tarball and its integrity, signature and publish time
+            meta=$(curl -sS "https://registry.npmjs.org/${pkg%@*}/${pkg##*@}")
+            echo "$meta" | jq '{version, tarball: .dist.tarball, integrity: .dist.integrity, signatures: (.dist.signatures|length), attestations: (.dist.attestations != null)}'
+            curl -sS "https://registry.npmjs.org/${pkg%@*}" | jq -r --arg v "${pkg##*@}" '"npm published: " + .time[$v] + "  modified: " + .time.modified'
+          done
+      - name: Check npm tarball integrity and diff esm.sh output against the published package source
+        run: |
+          cd /tmp/p
+          for spec in "@supabase/postgrest-js@1.21.3" "@supabase/auth-js@2.71.1" "tslib@2.8.1" "async-function@1.0.0"; do
+            safe=$(echo "$spec" | tr '/@' '__'); mkdir -p "src_$safe"
+            npm pack "$spec" --silent --pack-destination "src_$safe" > /dev/null 2>&1 && echo "$spec: npm pack OK (npm verified the registry sha512 integrity)"
+            tar -xzf src_$safe/*.tgz -C "src_$safe"
+            echo "--- $spec: identifiers in the esm.sh module that never appear in the npm package (an unexpected host, eval or network call would show here)"
+            grep -oE 'https?://[A-Za-z0-9./_-]+' "$safe.mjs" | sort -u > urls_esm.txt
+            grep -rhoE 'https?://[A-Za-z0-9./_-]+' "src_$safe/package" | sort -u > urls_npm.txt
+            comm -23 urls_esm.txt urls_npm.txt | grep -v '^https://esm.sh' || echo "  (no URLs outside the package source and esm.sh itself)"
+            grep -cE '\beval\(|new Function\(' "$safe.mjs" | sed 's/^/  eval\/Function count in esm.sh build: /'
+            grep -rcE '\beval\(|new Function\(' "src_$safe/package" --include=*.js --include=*.mjs | awk -F: '{s+=$2} END {print "  eval/Function count in npm package: " s}'
+            grep -oE 'import[^;]*from *"[^"]+"' "$safe.mjs" | sed 's/^/  import: /' | head -20
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esm-provenance
+          path: /tmp/p
