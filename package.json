@@ -6,6 +6,7 @@
   "packageManager": "bun@1.2.23",
   "overrides": {
     "image-size": ">=2.0.3 <3",
+    "es-toolkit": ">=1.53.1 <2",
     "@xmldom/xmldom": "0.8.15",
     "lodash-es": ">4.17.23 <5",
     "underscore": ">1.13.7 <2",
@@ -15,7 +16,7 @@
     "postcss": ">8.5.11 <9",
     "browserslist": ">4.28.6 <5",
     "undici": "7.29.1",
-    "dompurify": "3.4.18"
+    "dompurify": "3.5.2"
   },
   "scripts": {
     "dev": "vite",
@@ -84,14 +85,14 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "date-fns": "^3.6.0",
-    "dompurify": "3.4.18",
+    "dompurify": "3.5.2",
     "embla-carousel-react": "^8.6.0",
     "framer-motion": "^12.43.0",
     "highlight.js": "^11.12.0",
     "input-otp": "^1.5.0",
     "jszip": "^3.10.1",
     "lucide-react": "^0.462.0",
-    "mammoth": "^1.12.2",
+    "mammoth": "^1.12.3",
     "mermaid": "^11.17.2",
     "next-themes": "^0.4.6",
     "pdfjs-dist": "^6.3.289",
@@ -102,7 +103,7 @@
     "react-dom": "^18.3.1",
     "react-hook-form": "^7.87.0",
     "react-resizable-panels": "^2.1.9",
-    "react-router-dom": "^7.18.4",
+    "react-router-dom": "^7.18.5",
     "recharts": "^3.10.1",
     "serialize-javascript": "^7.1.1",
     "sonner": "^1.7.4",
