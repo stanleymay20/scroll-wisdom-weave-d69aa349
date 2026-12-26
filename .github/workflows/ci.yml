@@ -270,6 +270,7 @@ jobs:
       - name: Test publication trust engines
         run: |
           deno test --config supabase/functions/deno.json supabase/functions/_shared/isbn_test.ts
+          deno test --config supabase/functions/deno.json supabase/functions/_shared/speech-lifecycle_test.ts
           deno test --config supabase/functions/deno.json supabase/functions/_shared/scroll-identity_test.ts
           deno test --config supabase/functions/deno.json supabase/functions/_shared/onix_test.ts
           deno test --config supabase/functions/deno.json supabase/functions/_shared/structuralConsistency_test.ts

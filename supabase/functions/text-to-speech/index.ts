@@ -3,6 +3,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.2";
 import { encode as base64Encode } from "https://deno.land/std@0.190.0/encoding/base64.ts";
 import { gateDenied, gateResponse, recordGateEvent } from "../_shared/usage-gate.ts";
 import { BILLING_PLAN_LIMITS, billingPlanFor } from "../_shared/billing-plans.ts";
+import { guardModel, looksLikeRetiredModelError } from "../_shared/speech-lifecycle.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -216,8 +217,36 @@ serve(async (req) => {
 
     console.log(`[TTS] Generating speech: ${cleanedText.length} chars, voice: ${selectedVoice}, reserved: ${estimatedMinutes} min`);
 
+    const modelRetiredResponse = async (detail: string) => {
+      if (refundReservation) await refundReservation();
+      await recordGateEvent(supabase, {
+        user_id: userId,
+        feature: "tts",
+        reason: "SERVICE_UNAVAILABLE",
+        allowed: false,
+        plan: userPlan,
+        usage_snapshot: { model: "tts-1", modelRetired: true, detail },
+      });
+      return new Response(
+        JSON.stringify({
+          success: false,
+          fallback: true,
+          reason: "MODEL_RETIRED",
+          error: "Premium voice is unavailable. Using your device voice.",
+        }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    };
+
+    // Emergency lifecycle guard: tts-1 shuts down on 2027-01-06. Never call a retired model.
+    if (!guardModel("tts-1")) {
+      console.log("[TTS] tts-1 retired: returning device-voice fallback");
+      return await modelRetiredResponse("shutdown_date_reached");
+    }
+
     let response: Response | null = null;
     let lastError = "";
+    let retiredByProvider = false;
     const maxRetries = 2;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -240,6 +269,10 @@ serve(async (req) => {
 
         const errorData = await response.text();
         console.error(`[TTS] OpenAI error (attempt ${attempt + 1}):`, response.status, errorData);
+        if (looksLikeRetiredModelError(response.status, errorData)) {
+          retiredByProvider = true;
+          break;
+        }
 
         let msg = "Text-to-speech temporarily unavailable. Please try again later.";
 
@@ -280,6 +313,10 @@ serve(async (req) => {
           await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
         }
       }
+    }
+
+    if (retiredByProvider) {
+      return await modelRetiredResponse("provider_reported_model_unavailable");
     }
 
     if (!response || !response.ok) {
