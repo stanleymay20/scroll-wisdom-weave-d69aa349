@@ -3,6 +3,12 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { encode as base64Encode } from "https://deno.land/std@0.190.0/encoding/base64.ts";
 import { gateDenied, gateResponse, recordGateEvent } from "../_shared/usage-gate.ts";
 import { BILLING_PLAN_LIMITS, billingPlanFor } from "../_shared/billing-plans.ts";
+import { usable } from "../_shared/speech/registry.ts";
+import { synthesizeNarration, realtimeConnector, type NarrationResult } from "../_shared/speech/narration.ts";
+import { mintClientSecret, socketFactory } from "../_shared/speech/realtime.ts";
+import { reserveSpend, settleSpend } from "../_shared/speech/spend.ts";
+import { bookReadableByCaller, cachedNarrationBytes, supabaseCacheStore } from "../_shared/speech/cache.ts";
+import { enforceDurableRateLimit } from "../_shared/http.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -57,13 +63,16 @@ serve(async (req) => {
 
     console.log(`[TTS] Authenticated user: ${userId.slice(0, 8)}...`);
 
+    // v0.9 (A4): durable fair-use limit per user, shared by all edge instances (abuse prevention, not billing).
+    const limited = await enforceDurableRateLimit(supabase, { name: "text-to-speech", key: userId, limit: 120, windowSec: 60 });
+    if (limited) return new Response(limited.body, { status: limited.status, headers: { ...corsHeaders, ...Object.fromEntries(limited.headers) } });
+
     // Parse and clean text before quota reservation so the exact charge is known
     // before any paid provider call is attempted.
     const body = await req.json();
     console.log("[TTS] Request params:", { textLength: body.text?.length, voice: body.voice });
 
     const { text, voice = "alloy", language = "en" } = body;
-    void language;
 
     if (!text) {
       return new Response(
@@ -215,6 +224,89 @@ serve(async (req) => {
     };
 
     console.log(`[TTS] Generating speech: ${cleanedText.length} chars, voice: ${selectedVoice}, reserved: ${estimatedMinutes} min`);
+
+    // ---- v0.6 migration: provider-independent narration (off unless SPEECH_ROUTER=enabled) ----
+    const today = new Date().toISOString().slice(0, 10);
+    const degrade = async (reason: string) => {
+      await refundReservation?.();
+      return new Response(
+        JSON.stringify({ success: false, fallback: true, reason, error: "Premium voice is temporarily unavailable. Using your device voice." }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    };
+    if (Deno.env.get("SPEECH_ROUTER") === "enabled") {
+      const synth = () => synthesizeNarration(
+        { text: cleanedText, voice: selectedVoice, today },
+        {
+          OPENAI_API_KEY, ELEVENLABS_API_KEY: Deno.env.get("ELEVENLABS_API_KEY") ?? undefined,
+          ELEVENLABS_NARRATION_VOICE: Deno.env.get("ELEVENLABS_NARRATION_VOICE") ?? undefined,
+          SPEECH_ENABLE_ELEVENLABS: Deno.env.get("SPEECH_ENABLE_ELEVENLABS") ?? undefined,
+          SPEECH_ENABLE_REALTIME: Deno.env.get("SPEECH_ENABLE_REALTIME") ?? undefined,
+          SPEECH_ENABLE_LEGACY_OPENAI: Deno.env.get("SPEECH_ENABLE_LEGACY_OPENAI") ?? undefined,
+        },
+        {
+          fetch,
+          // v0.7: short-lived client secret (Authorization header over fetch) -> subprotocol WebSocket auth
+          connectRealtime: realtimeConnector(fetch, OPENAI_API_KEY ?? undefined, mintClientSecret, (s) => socketFactory(s)),
+          spend: { reserve: (r) => reserveSpend(supabase, r), settle: (id, o) => settleSpend(supabase, id, o) },
+          requestKey: crypto.randomUUID(),
+        },
+      );
+      // v0.8 narration cache: only for book narration, only when enabled, and only after the CALLER'S own token has
+      // shown (through the books table's RLS) that they may read this book. Tutoring and typed text are never cached.
+      const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+      let contentVersion: string | null = null;
+      if (Deno.env.get("SPEECH_CACHE") === "enabled" && body.useCase === "narration" && typeof body.bookId === "string" && anonKey) {
+        const caller = createClient(Deno.env.get("SUPABASE_URL")!, anonKey, { auth: { persistSession: false }, global: { headers: { Authorization: authHeader } } });
+        contentVersion = await bookReadableByCaller(caller, body.bookId);
+      }
+      let r: NarrationResult;
+      let cacheHit = false;
+      if (contentVersion) {
+        const held: { routed: NarrationResult | null } = { routed: null };
+        const hex = async (b: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", b))].map((x) => x.toString(16).padStart(2, "0")).join("");
+        try {
+          const c = await cachedNarrationBytes(supabaseCacheStore(supabase), { useCase: "narration", scope: `book:${body.bookId}`, contentVersion, provider: "router", model: "narration", voice: selectedVoice, speed: 1, lang: String(language ?? "en"), text: cleanedText, now: new Date().toISOString() },
+            async () => {
+              const g = await synth();
+              held.routed = g;
+              if (!g.ok) throw new Error("router_failed");
+              return { audio: g.audio, contentType: g.contentType, audioSha256: await hex(g.audio) };
+            }, hex);
+          cacheHit = c.hit;
+          if (cacheHit) {
+            // v0.9 author policy (A4): replaying cached narration consumes no generation credits.
+            await refundReservation?.();
+          }
+          r = held.routed ?? { ok: true, audio: c.audio, contentType: c.contentType, provider: "cache", model: "cache", transcript: null, warnings: [] };
+        } catch {
+          // a cache problem never blocks narration; a provider failure is reported once, not retried here
+          r = held.routed ?? await synth();
+        }
+      } else {
+        r = await synth();
+      }
+      if (r.warnings.length) console.warn("[TTS] router warnings:", r.warnings.join("; "));
+      if (!r.ok) return await degrade(r.reason === "all_providers_failed" ? "PROVIDER_UNAVAILABLE" : "NO_USABLE_PROVIDER");
+      // v0.9 (A4): separate metrics for generation, cached playback and storage (append-only; never blocks playback)
+      const ev = cacheHit
+        ? [{ user_id: userId, kind: "playback_cached", provider: "cache", model: "", scope: contentVersion ? `book:${body.bookId}` : null, units: cleanedText.length, unit: "characters", credits_charged: false }]
+        : [{ user_id: userId, kind: "generation", provider: r.provider, model: r.model, scope: contentVersion ? `book:${body.bookId}` : null, units: cleanedText.length, unit: "characters", credits_charged: true },
+           ...(contentVersion ? [{ user_id: userId, kind: "storage_write", provider: "supabase", model: "", scope: `book:${body.bookId}`, units: r.audio.length, unit: "bytes", credits_charged: false }] : [])];
+      const evr = await supabase.from("speech_usage_events").insert(ev);
+      if (evr.error) console.warn("[TTS] usage event not recorded", evr.error.message);
+      return new Response(
+        JSON.stringify({
+          success: true, audioContent: base64Encode(r.audio), contentType: r.contentType, voice: selectedVoice, method: cacheHit ? "cache" : r.provider, cached: cacheHit, creditsCharged: !cacheHit,
+          charCount: cleanedText.length, minutesUsed: estimatedMinutes, totalMinutesUsed: reservation.used / 60,
+          remainingMinutes: reservation.remaining / 60, audioCreditsUsed: reservation.used / 60,
+          audioCreditsRemaining: reservation.remaining < 0 ? -1 : reservation.remaining / 60,
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+    // Legacy path: never call a model after its documented shutdown; degrade to the device voice instead.
+    if (!usable("openai:tts-1", today)) return await degrade("MODEL_RETIRED");
 
     let response: Response | null = null;
     let lastError = "";

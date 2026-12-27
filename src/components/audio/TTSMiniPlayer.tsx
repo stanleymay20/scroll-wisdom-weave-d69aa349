@@ -432,7 +432,11 @@ export const TTSMiniPlayer = forwardRef<HTMLDivElement, TTSMiniPlayerProps>(func
   }, []);
 
   const requestTTSChunk = useCallback(async (chunk: string): Promise<TTSChunkPayload> => {
-    const body = { text: chunk, voice: selectedVoice, language };
+    // v0.8: book narration names its book so the server may serve a cached take (after checking access itself).
+    const metaBookId = sessionMetaRef.current.bookId;
+    const body = metaBookId
+      ? { text: chunk, voice: selectedVoice, language, bookId: metaBookId, useCase: "narration" as const }
+      : { text: chunk, voice: selectedVoice, language };
 
     const parsePayload = (payload: unknown): TTSChunkPayload => {
       if (!payload || typeof payload !== "object") {

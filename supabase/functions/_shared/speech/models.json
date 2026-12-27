@@ -1,0 +1,167 @@
+{
+  "_comment": "Single source of truth for speech-model lifecycle (v0.7; v0.8 re-checked 26 Dec 2026 and added gpt-realtime-mini, gpt-4o-realtime and the 2025-03-20 mini-transcribe snapshot). Read by registry.ts (edge functions), edu-audio.ts and scripts/check-speech-models.mjs. Facts from the OpenAI deprecations page and provider docs read on 26 Dec 2026; re-check before release.",
+  "checkedOn": "2026-12-26",
+  "models": [
+    {
+      "id": "openai:tts-1",
+      "provider": "openai",
+      "api": "audio.speech",
+      "kind": "tts",
+      "shutdown": "2027-01-06",
+      "replacement": "openai:gpt-realtime-2.1-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "id": "openai:tts-1-hd",
+      "provider": "openai",
+      "api": "audio.speech",
+      "kind": "tts",
+      "shutdown": "2027-01-06",
+      "replacement": "openai:gpt-realtime-2.1-mini",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "id": "openai:gpt-4o-mini-tts",
+      "provider": "openai",
+      "api": "audio.speech",
+      "kind": "tts",
+      "shutdown": "2027-01-06",
+      "replacement": "openai:gpt-realtime-2.1-mini",
+      "snapshots": true,
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "id": "openai:gpt-realtime-2.1-mini",
+      "provider": "openai",
+      "api": "realtime",
+      "kind": "conversational",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "id": "openai:gpt-realtime",
+      "provider": "openai",
+      "api": "realtime",
+      "kind": "conversational",
+      "shutdown": "2027-01-20",
+      "replacement": "openai:gpt-realtime-2.1",
+      "source": "https://developers.openai.com/api/docs/deprecations",
+      "snapshots": true
+    },
+    {
+      "id": "openai:gpt-realtime-mini",
+      "provider": "openai",
+      "api": "realtime",
+      "kind": "conversational",
+      "shutdown": "2027-01-20",
+      "replacement": "openai:gpt-realtime-2.1-mini",
+      "snapshots": true,
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "id": "openai:gpt-4o-realtime",
+      "provider": "openai",
+      "api": "realtime",
+      "kind": "conversational",
+      "shutdown": "2027-01-20",
+      "replacement": "openai:gpt-realtime-2.1",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "id": "openai:gpt-realtime-2.1",
+      "provider": "openai",
+      "api": "realtime",
+      "kind": "conversational",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "id": "openai:whisper-1",
+      "provider": "openai",
+      "api": "audio.transcriptions",
+      "kind": "stt",
+      "shutdown": "2027-02-26",
+      "replacement": "openai:gpt-transcribe",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "id": "openai:gpt-4o-transcribe",
+      "provider": "openai",
+      "api": "audio.transcriptions",
+      "kind": "stt",
+      "shutdown": "2027-02-26",
+      "replacement": "openai:gpt-transcribe",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "id": "openai:gpt-4o-mini-transcribe",
+      "provider": "openai",
+      "api": "audio.transcriptions",
+      "kind": "stt",
+      "shutdown": "2027-02-26",
+      "replacement": "openai:gpt-transcribe",
+      "snapshots": true,
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "id": "openai:gpt-4o-mini-transcribe-2025-03-20",
+      "provider": "openai",
+      "api": "audio.transcriptions",
+      "kind": "stt",
+      "shutdown": "2027-01-20",
+      "replacement": "openai:gpt-4o-mini-transcribe-2025-12-15",
+      "note": "This dated snapshot retires earlier than the base model (v0.8 re-check of the deprecations page).",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "id": "openai:gpt-4o-transcribe-diarize",
+      "provider": "openai",
+      "api": "audio.transcriptions",
+      "kind": "stt",
+      "shutdown": "2027-02-26",
+      "replacement": "openai:gpt-transcribe",
+      "source": "https://developers.openai.com/api/docs/deprecations"
+    },
+    {
+      "id": "openai:gpt-transcribe",
+      "provider": "openai",
+      "api": "audio.transcriptions",
+      "kind": "stt",
+      "source": "https://developers.openai.com/api/docs/guides/transcription"
+    },
+    {
+      "id": "elevenlabs:eleven_multilingual_v2",
+      "provider": "elevenlabs",
+      "api": "elevenlabs.tts",
+      "kind": "tts",
+      "source": "https://elevenlabs.io/docs/api-reference/text-to-speech/convert"
+    },
+    {
+      "id": "elevenlabs:eleven_turbo_v2_5",
+      "provider": "elevenlabs",
+      "api": "elevenlabs.tts",
+      "kind": "tts",
+      "source": "https://elevenlabs.io/docs/api-reference/text-to-speech/convert"
+    },
+    {
+      "id": "elevenlabs:eleven_v3",
+      "provider": "elevenlabs",
+      "api": "elevenlabs.dialogue",
+      "kind": "tts",
+      "source": "https://elevenlabs.io/docs/api-reference/text-to-dialogue/convert"
+    },
+    {
+      "id": "elevenlabs:scribe_v1",
+      "provider": "elevenlabs",
+      "api": "elevenlabs.stt",
+      "kind": "stt",
+      "note": "Lifecycle not checked in v0.7; no shutdown date recorded.",
+      "source": "https://elevenlabs.io/docs/api-reference/speech-to-text/convert"
+    },
+    {
+      "id": "browser:speechSynthesis",
+      "provider": "browser",
+      "api": "browser",
+      "kind": "tts",
+      "source": "Web Speech API (device voice)"
+    }
+  ]
+}

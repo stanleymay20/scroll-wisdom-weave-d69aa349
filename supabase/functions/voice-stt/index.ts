@@ -6,6 +6,7 @@ import {
   reserveInteractiveVoiceSeconds,
 } from "../_shared/interactive-voice-gate.ts";
 import { gateDenied, gateResponse, recordGateEvent } from "../_shared/usage-gate.ts";
+import { transcriptionModel } from "../_shared/speech/transcription.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -176,12 +177,17 @@ serve(async (req) => {
       }
     }
 
-    if (!transcriptText && OPENAI_API_KEY) {
+    // v0.7 (A1.17): whisper-1 shuts down 2027-02-26; the registry picks a usable model (gpt-transcribe after that date,
+    // or earlier with SPEECH_STT_PREFER=gpt-transcribe). No usable model = no OpenAI call.
+    const sttModel = transcriptionModel(new Date().toISOString().slice(0, 10), Deno.env.get("SPEECH_STT_PREFER") ?? undefined);
+    if (!transcriptText && OPENAI_API_KEY && sttModel) {
       const formData = new FormData();
       const blob = new Blob([binaryAudio.buffer as ArrayBuffer], { type: "audio/webm" });
       formData.append("file", blob, "audio.webm");
-      formData.append("model", "whisper-1");
-      if (language !== "auto") formData.append("language", language);
+      formData.append("model", sttModel);
+      // v0.9: gpt-transcribe takes language *hints* in a different field; until that is verified in staging, send the
+      // single "language" field only to the models documented with it (whisper-1, gpt-4o-*-transcribe).
+      if (language !== "auto" && sttModel !== "gpt-transcribe") formData.append("language", language);
 
       const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
         method: "POST",
